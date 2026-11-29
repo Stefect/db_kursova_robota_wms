@@ -94,14 +94,13 @@ describe('Інтеграційні тести БД (WMS)', () => {
     expect(Number(items.cnt)).toBe(0);
   });
 
-  test('переміщення: недостатній залишок у відправника', async () => {
+  test('CHECK: залишок не може бути від\'ємним при оновленні', async () => {
     const pid = await makeProduct(trx, 'mv');
     const lid = await makeLocation(trx, 'mv');
-    await trx('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 0 }).onConflict(['product_id', 'location_id']).ignore();
-    const stock = await trx('inventory_stock').where({ product_id: pid, location_id: lid }).select('quantity').first();
-    const available = stock ? stock.quantity : 0;
-    const requested = available + 1000;
-    expect(requested).toBeGreaterThan(available);
+    await trx('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 5 });
+    await expect(
+      trx('inventory_stock').where({ product_id: pid, location_id: lid }).update({ quantity: -1 })
+    ).rejects.toThrow();
   });
 
   test('оптимістичне блокування: оновлення зі застарілою version не змінює рядок', async () => {
@@ -192,5 +191,76 @@ describe('Інтеграційні тести БД (WMS)', () => {
     expect(r1.rows.length).toBe(2);
     expect(r2.rows.length).toBe(2);
     expect(r1.rows[0].product_id).not.toBe(r2.rows[0].product_id);
+  });
+
+  test('CRUD: оновлення товару змінює дані та зберігає PK', async () => {
+    const pid = await makeProduct(trx, 'upd');
+    await trx('product').where({ product_id: pid }).update({ name: 'Updated Name', min_stock_level: 7 });
+    const row = await trx('product').where({ product_id: pid }).first();
+    expect(row.name).toBe('Updated Name');
+    expect(row.min_stock_level).toBe(7);
+  });
+
+  test('CHECK: max_capacity комірки має бути > 0', async () => {
+    await expect(
+      trx('warehouse_location').insert({ location_code: 'BAD-CAP', zone: 'Z', shelf_number: 'S', max_capacity: 0 })
+    ).rejects.toThrow();
+  });
+
+  test('оптимістичне блокування: успішне оновлення збільшує version', async () => {
+    const sid = await makeSupplier(trx, 'optok');
+    const affected = await trx('supplier')
+      .where({ supplier_id: sid, version: 1 })
+      .update({ company_name: 'Renamed', version: trx.raw('version + 1') });
+    expect(affected).toBe(1);
+    const row = await trx('supplier').where({ supplier_id: sid }).first();
+    expect(row.company_name).toBe('Renamed');
+    expect(row.version).toBe(2);
+  });
+
+  test('створення накладної з позицією оновлює total_cost', async () => {
+    const sid = await makeSupplier(trx, 'cost');
+    const pid = await makeProduct(trx, 'cost');
+    const lid = await makeLocation(trx, 'cost');
+    const [order] = await trx('supply_order').insert({ order_number: 'TEST-COST', supplier_id: sid, status: 'draft' }).returning('order_id');
+    const orderId = order.order_id;
+    await trx('supply_item').insert({ order_id: orderId, product_id: pid, location_id: lid, quantity: 4, unit_price: 2.50, batch_number: 'B-COST' });
+    await trx('supply_order').where({ order_id: orderId }).update({
+      total_cost: trx('supply_item').where('order_id', orderId).sum(trx.raw('quantity * unit_price')),
+    });
+    const row = await trx('supply_order').where({ order_id: orderId }).first();
+    expect(Number(row.total_cost)).toBeCloseTo(10.00, 2);
+  });
+
+  test('аналітичний запит з CTE та віконною функцією повертає рядки', async () => {
+    const pid = await makeProduct(trx, 'cte');
+    const lid = await makeLocation(trx, 'cte');
+    await trx('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 7 }).onConflict(['product_id', 'location_id']).ignore();
+    const r = await trx.raw(`
+      WITH s AS (
+        SELECT product_id, COALESCE(SUM(quantity),0)::int AS total_qty
+        FROM inventory_stock GROUP BY product_id
+      )
+      SELECT p.sku_code, s.total_qty,
+        DENSE_RANK() OVER (ORDER BY s.total_qty DESC)::int AS rnk
+      FROM product p LEFT JOIN s ON s.product_id = p.product_id
+      WHERE p.product_id = ?
+      ORDER BY rnk, p.sku_code
+    `, [pid]);
+    expect(r.rows.length).toBeGreaterThan(0);
+    expect(Number(r.rows[0].total_qty)).toBe(7);
+    expect(Number(r.rows[0].rnk)).toBeGreaterThanOrEqual(1);
+  });
+
+  test('простий JOIN: накладні з постачальниками', async () => {
+    const sid = await makeSupplier(trx, 'join');
+    await trx('supply_order').insert({ order_number: 'TEST-JOIN', supplier_id: sid, status: 'draft' });
+    const r = await trx.raw(`
+      SELECT o.order_number, s.company_name
+      FROM supply_order o JOIN supplier s ON s.supplier_id = o.supplier_id
+      WHERE o.order_number = 'TEST-JOIN'
+    `);
+    expect(r.rows.length).toBeGreaterThan(0);
+    expect(r.rows[0].company_name).toBe('Test Supplier join');
   });
 });
