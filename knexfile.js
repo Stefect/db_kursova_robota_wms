@@ -7,4 +7,8 @@ module.exports = {
     directory: './migrations',
     extensions: ['js'],
   },
+  seeds: {
+    directory: './seeds',
+    extensions: ['js'],
+  },
 };
