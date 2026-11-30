@@ -16,9 +16,14 @@ const lists = {
   products: {
     title: 'Товари',
     editBase: '/products',
-    fetch: () => db('product')
-      .select('product_id', 'sku_code', 'name', 'unit', 'min_stock_level')
-      .orderBy('sku_code'),
+    searchColumn: 'name',
+    fetch: (q = '') => {
+      const query = db('product')
+        .select('product_id', 'sku_code', 'name', 'unit', 'min_stock_level')
+        .orderBy('sku_code');
+      if (q) query.where((b) => b.where('name', 'ilike', `%${q}%`).orWhere('sku_code', 'ilike', `%${q}%`));
+      return query;
+    },
     columns: [
       { key: 'product_id', label: 'ID' },
       { key: 'sku_code', label: 'Артикул' },
@@ -32,10 +37,15 @@ const lists = {
     title: 'Постачальники',
     editBase: '/suppliers',
     action: { href: '/suppliers/new', label: '+ Новий постачальник' },
-    fetch: () => db('supplier')
-      .select('supplier_id', 'company_name', 'contact_person', 'phone', 'email')
-      .whereNull('deleted_at')
-      .orderBy('company_name'),
+    searchColumn: 'company_name',
+    fetch: (q = '') => {
+      const query = db('supplier')
+        .select('supplier_id', 'company_name', 'contact_person', 'phone', 'email')
+        .whereNull('deleted_at')
+        .orderBy('company_name');
+      if (q) query.where((b) => b.where('company_name', 'ilike', `%${q}%`).orWhere('email', 'ilike', `%${q}%`));
+      return query;
+    },
     columns: [
       { key: 'supplier_id', label: 'ID' },
       { key: 'company_name', label: 'Компанія' },
@@ -48,9 +58,14 @@ const lists = {
     title: 'Комірки складу',
     editBase: '/locations',
     action: { href: '/locations/new', label: '+ Нова комірка' },
-    fetch: () => db('warehouse_location')
-      .select('location_id', 'location_code', 'zone', 'shelf_number', 'max_capacity')
-      .orderBy('location_code'),
+    searchColumn: 'location_code',
+    fetch: (q = '') => {
+      const query = db('warehouse_location')
+        .select('location_id', 'location_code', 'zone', 'shelf_number', 'max_capacity')
+        .orderBy('location_code');
+      if (q) query.where((b) => b.where('location_code', 'ilike', `%${q}%`).orWhere('zone', 'ilike', `%${q}%`));
+      return query;
+    },
     columns: [
       { key: 'location_id', label: 'ID' },
       { key: 'location_code', label: 'Код' },
@@ -63,10 +78,15 @@ const lists = {
     title: 'Накладні постачання',
     viewBase: '/orders',
     viewKey: 'order_id',
-    fetch: () => db('supply_order as o')
-      .join('supplier as s', 's.supplier_id', 'o.supplier_id')
-      .select('o.order_id', 'o.order_number', 's.company_name as supplier', 'o.supply_date', 'o.total_cost', 'o.status')
-      .orderBy('o.order_id'),
+    searchColumn: 'order_number',
+    fetch: (q = '') => {
+      const query = db('supply_order as o')
+        .join('supplier as s', 's.supplier_id', 'o.supplier_id')
+        .select('o.order_id', 'o.order_number', 's.company_name as supplier', 'o.supply_date', 'o.total_cost', 'o.status')
+        .orderBy('o.order_id');
+      if (q) query.where((b) => b.where('o.order_number', 'ilike', `%${q}%`).orWhere('s.company_name', 'ilike', `%${q}%`));
+      return query;
+    },
     columns: [
       { key: 'order_number', label: 'Номер' },
       { key: 'supplier', label: 'Постачальник' },
@@ -77,11 +97,16 @@ const lists = {
   },
   stock: {
     title: 'Залишки по комірках',
-    fetch: () => db('inventory_stock as st')
-      .join('product as p', 'p.product_id', 'st.product_id')
-      .join('warehouse_location as l', 'l.location_id', 'st.location_id')
-      .select('p.sku_code', 'p.name', 'l.location_code', 'st.quantity')
-      .orderBy('p.sku_code', 'l.location_code'),
+    searchColumn: 'sku_code',
+    fetch: (q = '') => {
+      const query = db('inventory_stock as st')
+        .join('product as p', 'p.product_id', 'st.product_id')
+        .join('warehouse_location as l', 'l.location_id', 'st.location_id')
+        .select('p.sku_code', 'p.name', 'l.location_code', 'st.quantity')
+        .orderBy('p.sku_code', 'l.location_code');
+      if (q) query.where((b) => b.where('p.sku_code', 'ilike', `%${q}%`).orWhere('p.name', 'ilike', `%${q}%`).orWhere('l.location_code', 'ilike', `%${q}%`));
+      return query;
+    },
     columns: [
       { key: 'sku_code', label: 'Артикул' },
       { key: 'name', label: 'Товар' },
@@ -91,12 +116,17 @@ const lists = {
   },
   movements: {
     title: 'Журнал переміщень і списань',
-    fetch: () => db('inventory_movement as m')
-      .join('product as p', 'p.product_id', 'm.product_id')
-      .join('warehouse_location as fl', 'fl.location_id', 'm.from_location_id')
-      .leftJoin('warehouse_location as tl', 'tl.location_id', 'm.to_location_id')
-      .select('m.movement_id', 'm.movement_type', 'p.sku_code', 'fl.location_code as from_loc', 'tl.location_code as to_loc', 'm.quantity', 'm.reason', 'm.movement_date', 'm.created_by')
-      .orderBy('m.movement_date', 'm.movement_id'),
+    searchColumn: 'sku_code',
+    fetch: (q = '') => {
+      const query = db('inventory_movement as m')
+        .join('product as p', 'p.product_id', 'm.product_id')
+        .join('warehouse_location as fl', 'fl.location_id', 'm.from_location_id')
+        .leftJoin('warehouse_location as tl', 'tl.location_id', 'm.to_location_id')
+        .select('m.movement_id', 'm.movement_type', 'p.sku_code', 'fl.location_code as from_loc', 'tl.location_code as to_loc', 'm.quantity', 'm.reason', 'm.movement_date', 'm.created_by')
+        .orderBy('m.movement_date', 'm.movement_id');
+      if (q) query.where((b) => b.where('p.sku_code', 'ilike', `%${q}%`).orWhere('m.created_by', 'ilike', `%${q}%`).orWhere('m.reason', 'ilike', `%${q}%`));
+      return query;
+    },
     columns: [
       { key: 'movement_id', label: 'ID' },
       { key: 'movement_type', label: 'Тип' },
@@ -131,8 +161,13 @@ app.get('/', async (req, res, next) => {
 app.get('/:name(products|suppliers|locations|orders|stock|movements)', async (req, res, next) => {
   try {
     const cfg = lists[req.params.name];
-    const rows = await cfg.fetch();
-    res.render('table', { action: cfg.action || null, ...cfg, rows });
+    const q = (req.query.q || '').trim();
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const pageSize = 12;
+    const base = cfg.fetch(q);
+    const total = Number((await base.clone().clearSelect().clearOrder().count('* as count').first()).count);
+    const rows = await base.limit(pageSize).offset((page - 1) * pageSize);
+    res.render('table', { action: cfg.action || null, ...cfg, rows, q, page, pageSize, total });
   } catch (err) { next(err); }
 });
 
