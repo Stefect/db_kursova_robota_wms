@@ -113,6 +113,42 @@ describe('Сервіси (інтеграційні)', () => {
     })).rejects.toMatchObject({ status: 400 });
   });
 
+  test('createOrderWithItems: створює накладну з позиціями в транзакції', async () => {
+    const sid = await makeSupplier('cwi');
+    const pid = await makeProduct('cwi');
+    const lid = await makeLocation('cwi');
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    const orderId = await orderService.createOrderWithItems({
+      order_number: 'SVC-CWI-' + Date.now(),
+      supplier_id: sid,
+      items: [{ product_id: pid, location_id: lid, quantity: 2, unit_price: 5.5, batch_number: 'B' }],
+    });
+    ids.orderId = orderId;
+    const o = await db('supply_order').where({ order_id: orderId }).first();
+    expect(o.status).toBe('draft');
+    expect(Number(o.total_cost)).toBeCloseTo(11.0, 2);
+    const items = await db('supply_item').where({ order_id: orderId });
+    expect(items.length).toBe(1);
+  });
+
+  test('createOrderWithItems: помилка відкочує всю транзакцію', async () => {
+    const sid = await makeSupplier('cwifail');
+    const pid = await makeProduct('cwifail');
+    const lid = await makeLocation('cwifail');
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    const orderNumber = 'SVC-CWIFAIL-' + Date.now();
+    await expect(orderService.createOrderWithItems({
+      order_number: orderNumber,
+      supplier_id: sid,
+      items: [
+        { product_id: pid, location_id: lid, quantity: 1, unit_price: 1, batch_number: 'B1' },
+        { product_id: pid, location_id: lid, quantity: 1, unit_price: 1, batch_number: 'B2' },
+      ],
+    })).rejects.toThrow();
+    const orders = await db('supply_order').where({ order_number: orderNumber });
+    expect(orders.length).toBe(0);
+  });
+
   test('createMovement: transfer оновлює залишки і створює запис', async () => {
     const pid = await makeProduct('tr');
     const fromLid = await makeLocation('from');

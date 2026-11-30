@@ -9,6 +9,7 @@ const app = express();
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, '..', 'views'));
 app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 // Простий список сторінок: кожна таблиця читається через Knex (SQL builder)
@@ -493,6 +494,17 @@ app.post('/orders/:id/delete', async (req, res, next) => {
   }
 });
 
+// Створення накладної з позиціями в одній транзакції (complex creation)
+app.post('/orders/with-items', async (req, res, next) => {
+  try {
+    const id = await orderService.createOrderWithItems(req.body);
+    res.status(201).json({ order_id: id });
+  } catch (err) {
+    if (!err.status) return next(err);
+    res.status(err.status).json({ error: err.message });
+  }
+});
+
 // Переміщення і списання
 app.get('/movements/new', async (req, res, next) => {
   try {
@@ -556,6 +568,8 @@ app.get('/reports', async (req, res, next) => {
       run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty, DENSE_RANK() OVER (ORDER BY COALESCE(SUM(st.quantity),0) DESC)::int AS rnk FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY rnk, p.sku_code`),
       run(`SELECT p.sku_code, p.name, p.min_stock_level, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name, p.min_stock_level HAVING COALESCE(SUM(st.quantity),0) < p.min_stock_level ORDER BY total_qty`),
     ]);
+    let mvStockSummary = { rows: [] };
+    try { mvStockSummary = await db.raw('SELECT * FROM mv_product_stock_summary ORDER BY total_qty DESC'); } catch (e) { /* MV may not exist */ }
     res.render('reports', {
       totalProducts: totalProducts.rows[0],
       totalStock: totalStock.rows[0],
@@ -584,6 +598,7 @@ app.get('/reports', async (req, res, next) => {
       movementsByFromLocation: movementsByFromLocation.rows,
       denseRankByStock: denseRankByStock.rows,
       lowStock: lowStock.rows,
+      mvStockSummary: mvStockSummary.rows,
     });
   } catch (err) { next(err); }
 });

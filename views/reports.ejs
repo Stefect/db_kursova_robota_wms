@@ -135,5 +135,11 @@
   </tbody></table>
 </section>
 
+<section>
+  <h2>Денормалізація: матеріалізоване представлення mv_product_stock_summary</h2>
+  <table><thead><tr><th>SKU</th><th>Назва</th><th>Залишок</th><th>Комірки</th></tr></thead><tbody>
+    <% (mvStockSummary || []).forEach(r => { %><tr><td><%= r.sku_code %></td><td><%= r.name %></td><td><%= r.total_qty %></td><td><%= r.locations_cnt %></td></tr><% }) %>
+  </tbody></table>
+</section>
 </body>
 </html>

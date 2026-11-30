@@ -8,7 +8,8 @@ async function createMovement({ movement_type, product_id, from_location_id, to_
 
   const trx = await db.transaction();
   try {
-    const stockRow = await trx('inventory_stock').where({ product_id: pid, location_id: fromId }).select('quantity').first();
+    // Lock ordering: inventory_stock (source) -> warehouse_location (destination capacity).
+    const stockRow = await trx('inventory_stock').where({ product_id: pid, location_id: fromId }).select('quantity').forUpdate().first();
     const available = stockRow ? stockRow.quantity : 0;
     if (available < qty) {
       await trx.rollback();
@@ -25,6 +26,7 @@ async function createMovement({ movement_type, product_id, from_location_id, to_
     if (movement_type === 'transfer') {
       const cap = await trx('warehouse_location as wl')
         .where('wl.location_id', toLoc)
+        .forUpdate()
         .select('wl.max_capacity', trx.raw('COALESCE((SELECT SUM(quantity) FROM inventory_stock WHERE location_id = ?), 0)::int as used', [toLoc]))
         .first();
       if (cap && cap.used + qty > cap.max_capacity) {
@@ -56,6 +58,7 @@ async function createMovement({ movement_type, product_id, from_location_id, to_
     }
 
     await trx.commit();
+    try { await db.raw('REFRESH MATERIALIZED VIEW CONCURRENTLY mv_product_stock_summary'); } catch (e) { /* MV may not exist */ }
   } catch (err) {
     try { await trx.rollback(); } catch (e) { /* already rolled back */ }
     throw err;

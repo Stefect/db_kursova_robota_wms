@@ -156,3 +156,18 @@ INSERT INTO inventory_movement (movement_type, product_id, from_location_id, to_
 ('write_off', 3, 4, NULL,  5, 'Пошкодження упаковки',       'Іваненко О.'),
 ('transfer',  2, 2, 1,    10, 'Перенесення на LOC-A-1',     'Іваненко О.'),
 ('transfer',  5, 5, 2,     5, 'Перенесення на LOC-A-2',     'Петренко А.');
+
+-- Денормалізація: матеріалізоване представлення для звітів по залишках
+CREATE MATERIALIZED VIEW IF NOT EXISTS mv_product_stock_summary AS
+SELECT
+  p.product_id,
+  p.sku_code,
+  p.name,
+  COALESCE(SUM(st.quantity), 0)::int AS total_qty,
+  COUNT(DISTINCT st.location_id)::int AS locations_cnt
+FROM product p
+LEFT JOIN inventory_stock st ON st.product_id = p.product_id
+GROUP BY p.product_id, p.sku_code, p.name;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mv_product_stock_summary_pk ON mv_product_stock_summary (product_id);
+CREATE INDEX IF NOT EXISTS idx_mv_product_stock_summary_qty ON mv_product_stock_summary (total_qty DESC);
