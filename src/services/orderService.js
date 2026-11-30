@@ -57,4 +57,62 @@ async function receiveOrder(orderId) {
   }
 }
 
-module.exports = { receiveOrder };
+async function createOrderWithItems({ order_number, supplier_id, items }) {
+  if (!order_number || !String(order_number).trim()) {
+    const err = new Error('Номер накладної обов’язковий.');
+    err.status = 400;
+    throw err;
+  }
+  if (!supplier_id || !Number.isFinite(Number(supplier_id))) {
+    const err = new Error('Постачальник обов’язковий.');
+    err.status = 400;
+    throw err;
+  }
+  if (!Array.isArray(items) || items.length === 0) {
+    const err = new Error('Потрібна хоча б одна позиція.');
+    err.status = 400;
+    throw err;
+  }
+  for (const it of items) {
+    if (!it || !it.product_id || !it.location_id ||
+        !Number.isFinite(Number(it.quantity)) || Number(it.quantity) <= 0 ||
+        !Number.isFinite(Number(it.unit_price)) || Number(it.unit_price) < 0) {
+      const err = new Error('Некоректні дані позиції.');
+      err.status = 400;
+      throw err;
+    }
+  }
+  const trx = await db.transaction();
+  try {
+    const [order] = await trx('supply_order').insert({
+      order_number: order_number.trim(),
+      supplier_id: Number(supplier_id),
+      status: 'draft',
+      total_cost: 0,
+    }).returning('order_id');
+    const orderId = order.order_id;
+
+    let total = 0;
+    for (const it of items) {
+      await trx('supply_item').insert({
+        order_id: orderId,
+        product_id: Number(it.product_id),
+        location_id: Number(it.location_id),
+        quantity: Number(it.quantity),
+        unit_price: Number(it.unit_price),
+        batch_number: it.batch_number || 'BATCH',
+        expiry_date: it.expiry_date || null,
+      });
+      total += Number(it.quantity) * Number(it.unit_price);
+    }
+    await trx('supply_order').where({ order_id: orderId }).update({ total_cost: total });
+
+    await trx.commit();
+    return orderId;
+  } catch (err) {
+    try { await trx.rollback(); } catch (e) { /* already rolled back */ }
+    throw err;
+  }
+}
+
+module.exports = { receiveOrder, createOrderWithItems };
