@@ -1,0 +1,133 @@
+const { db } = require('../../src/db');
+const orderService = require('../../src/services/orderService');
+const movementService = require('../../src/services/movementService');
+
+async function makeSupplier(suffix) {
+  const [s] = await db('supplier').insert({
+    company_name: 'Svc Supplier ' + suffix,
+    contact_person: 'Contact',
+    phone: '+380000000000',
+    email: 'svc' + suffix + '@example.com',
+    address: 'Address',
+  }).returning('supplier_id');
+  return s.supplier_id;
+}
+
+async function makeProduct(suffix) {
+  const [p] = await db('product').insert({
+    sku_code: 'SVC-SKU-' + suffix,
+    name: 'Svc Product ' + suffix,
+    unit: 'piece',
+    min_stock_level: 0,
+  }).returning('product_id');
+  return p.product_id;
+}
+
+async function makeLocation(suffix, cap = 1000) {
+  const [l] = await db('warehouse_location').insert({
+    location_code: 'SVC-LOC-' + suffix,
+    zone: 'SvcZone ' + suffix,
+    shelf_number: 'SvcShelf ' + suffix,
+    max_capacity: cap,
+  }).returning('location_id');
+  return l.location_id;
+}
+
+async function cleanup(ids) {
+  if (ids.productIds?.length) await db('inventory_movement').whereIn('product_id', ids.productIds).del();
+  if (ids.movementIds?.length) await db('inventory_movement').whereIn('movement_id', ids.movementIds).del();
+  if (ids.orderId) await db('supply_item').where({ order_id: ids.orderId }).del();
+  if (ids.orderId) await db('supply_order').where({ order_id: ids.orderId }).del();
+  if (ids.productIds?.length) await db('inventory_stock').whereIn('product_id', ids.productIds).del();
+  if (ids.productIds?.length) await db('product').whereIn('product_id', ids.productIds).del();
+  if (ids.locationIds?.length) await db('warehouse_location').whereIn('location_id', ids.locationIds).del();
+  if (ids.supplierIds?.length) await db('supplier').whereIn('supplier_id', ids.supplierIds).del();
+}
+
+describe('Сервіси (інтеграційні)', () => {
+  let ids;
+  beforeEach(() => { ids = { productIds: [], locationIds: [], supplierIds: [], movementIds: [] }; });
+
+  afterEach(async () => { await cleanup(ids); });
+
+  afterAll(async () => { await db.destroy(); });
+
+  test('receiveOrder: оприбутковує накладну і оновлює залишки', async () => {
+    const sid = await makeSupplier('recv');
+    const pid = await makeProduct('recv');
+    const lid = await makeLocation('recv');
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    const [order] = await db('supply_order').insert({ order_number: 'SVC-RECV-' + Date.now(), supplier_id: sid, status: 'draft' }).returning('order_id');
+    const orderId = order.order_id;
+    ids.orderId = orderId;
+    await db('supply_item').insert({ order_id: orderId, product_id: pid, location_id: lid, quantity: 3, unit_price: 10, batch_number: 'B' });
+    await orderService.receiveOrder(orderId);
+    const o = await db('supply_order').where({ order_id: orderId }).first();
+    expect(o.status).toBe('received');
+    const st = await db('inventory_stock').where({ product_id: pid, location_id: lid }).first();
+    expect(st.quantity).toBe(3);
+  });
+
+  test('receiveOrder: не чернетка -> 400', async () => {
+    const sid = await makeSupplier('draft');
+    const pid = await makeProduct('draft');
+    const lid = await makeLocation('draft');
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    const [order] = await db('supply_order').insert({ order_number: 'SVC-DRAFT-' + Date.now(), supplier_id: sid, status: 'received' }).returning('order_id');
+    const orderId = order.order_id;
+    ids.orderId = orderId;
+    await expect(orderService.receiveOrder(orderId)).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('receiveOrder: без позицій -> 400', async () => {
+    const sid = await makeSupplier('nopos');
+    ids.supplierIds.push(sid);
+    const [order] = await db('supply_order').insert({ order_number: 'SVC-NOPOS-' + Date.now(), supplier_id: sid, status: 'draft' }).returning('order_id');
+    const orderId = order.order_id;
+    ids.orderId = orderId;
+    await expect(orderService.receiveOrder(orderId)).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('receiveOrder: перевищення місткості -> 400 і без змін', async () => {
+    const sid = await makeSupplier('cap');
+    const pid = await makeProduct('cap');
+    const lid = await makeLocation('cap', 2);
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 2 });
+    const [order] = await db('supply_order').insert({ order_number: 'SVC-CAP-' + Date.now(), supplier_id: sid, status: 'draft' }).returning('order_id');
+    const orderId = order.order_id;
+    ids.orderId = orderId;
+    await db('supply_item').insert({ order_id: orderId, product_id: pid, location_id: lid, quantity: 1, unit_price: 1, batch_number: 'B' });
+    await expect(orderService.receiveOrder(orderId)).rejects.toMatchObject({ status: 400 });
+    const o = await db('supply_order').where({ order_id: orderId }).first();
+    expect(o.status).toBe('draft');
+  });
+
+  test('createMovement: недостатній залишок -> 400', async () => {
+    const pid = await makeProduct('mv');
+    const lid = await makeLocation('mv');
+    ids.productIds.push(pid); ids.locationIds.push(lid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 0 });
+    await expect(movementService.createMovement({
+      movement_type: 'write_off', product_id: pid, from_location_id: lid, to_location_id: null, quantity: 5, reason: 't', created_by: 'test',
+    })).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('createMovement: transfer оновлює залишки і створює запис', async () => {
+    const pid = await makeProduct('tr');
+    const fromLid = await makeLocation('from');
+    const toLid = await makeLocation('to');
+    ids.productIds.push(pid); ids.locationIds.push(fromLid, toLid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: fromLid, quantity: 10 });
+    await movementService.createMovement({
+      movement_type: 'transfer', product_id: pid, from_location_id: fromLid, to_location_id: toLid, quantity: 3, reason: 't', created_by: 'test',
+    });
+    const from = await db('inventory_stock').where({ product_id: pid, location_id: fromLid }).first();
+    const to = await db('inventory_stock').where({ product_id: pid, location_id: toLid }).first();
+    expect(from.quantity).toBe(7);
+    expect(to.quantity).toBe(3);
+    const mv = await db('inventory_movement').where({ product_id: pid, created_by: 'test' }).first();
+    expect(mv).toBeTruthy();
+    ids.movementIds.push(mv.movement_id);
+  });
+});

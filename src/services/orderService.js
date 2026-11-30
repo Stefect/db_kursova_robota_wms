@@ -32,6 +32,7 @@ async function receiveOrder(orderId) {
       const cap = await trx('warehouse_location as wl')
         .leftJoin('inventory_stock as st', 'st.location_id', 'wl.location_id')
         .where('wl.location_id', locId)
+        .groupBy('wl.location_id', 'wl.max_capacity')
         .select('wl.max_capacity', trx.raw('COALESCE(SUM(st.quantity), 0)::int as used'))
         .first();
       if (cap && cap.used + addQty > cap.max_capacity) {
