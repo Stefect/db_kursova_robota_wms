@@ -2,6 +2,8 @@ require('dotenv').config();
 const path = require('path');
 const express = require('express');
 const { db } = require('./db');
+const orderService = require('./services/orderService');
+const movementService = require('./services/movementService');
 
 const app = express();
 app.set('view engine', 'ejs');
@@ -406,46 +408,12 @@ app.post('/orders/:id/items', async (req, res, next) => {
 });
 
 app.post('/orders/:id/receive', async (req, res, next) => {
-  const trx = await db.transaction();
   try {
-    const r = await trx('supply_order').where({ order_id: req.params.id, status: 'draft' }).update({ status: 'received' }).returning('order_id');
-    if (!r || r.length === 0) {
-      await trx.rollback();
-      return res.status(400).send('Накладну не можна оприбуткувати (не чернетка). <a href="/orders">Назад</a>');
-    }
-    const items = await trx('supply_item').where({ order_id: req.params.id }).select('product_id', 'location_id', 'quantity');
-    if (items.length === 0) {
-      await trx.rollback();
-      return res.status(400).send('Накладну без позицій не можна оприбуткувати. <a href="/orders">Назад</a>');
-    }
-    const planned = {};
-    for (const it of items) {
-      planned[it.location_id] = (planned[it.location_id] || 0) + it.quantity;
-    }
-    for (const [locId, addQty] of Object.entries(planned)) {
-      const cap = await trx('warehouse_location as wl')
-        .leftJoin('inventory_stock as st', 'st.location_id', 'wl.location_id')
-        .where('wl.location_id', locId)
-        .select('wl.max_capacity', trx.raw('COALESCE(SUM(st.quantity), 0)::int as used'))
-        .first();
-      if (cap) {
-        if (cap.used + addQty > cap.max_capacity) {
-          await trx.rollback();
-          return res.status(400).send(`Перевищено місткість комірки (використано ${cap.used} з ${cap.max_capacity}). <a href="/orders">Назад</a>`);
-        }
-      }
-    }
-    for (const it of items) {
-      await trx('inventory_stock')
-        .insert({ product_id: it.product_id, location_id: it.location_id, quantity: it.quantity })
-        .onConflict(['product_id', 'location_id'])
-        .merge({ quantity: trx.raw('inventory_stock.quantity + EXCLUDED.quantity') });
-    }
-    await trx.commit();
+    await orderService.receiveOrder(req.params.id);
     res.redirect('/orders/' + req.params.id);
   } catch (err) {
-    await trx.rollback();
-    next(err);
+    if (!err.status) return next(err);
+    res.status(err.status).send(`${err.message} <a href="/orders">Назад</a>`);
   }
 });
 
@@ -501,66 +469,14 @@ app.get('/movements/new', async (req, res, next) => {
 
 app.post('/movements', async (req, res, next) => {
   const { movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by } = req.body;
-  const pid = Number(product_id);
-  const fromId = Number(from_location_id);
-  const qty = Number(quantity);
-  const toLoc = movement_type === 'transfer' ? Number(to_location_id) : null;
-  const trx = await db.transaction();
   try {
-    const stockRow = await trx('inventory_stock').where({ product_id: pid, location_id: fromId }).select('quantity').first();
-    const available = stockRow ? stockRow.quantity : 0;
-    if (available < qty) {
-      await trx.rollback();
-      const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
-      const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
-      return res.status(400).render('movement_form', { error: `Недостатньо залишку у відправника (доступно ${available})`, values: req.body, products, locations });
-    }
-    if (movement_type === 'transfer' && fromId === toLoc) {
-      await trx.rollback();
-      const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
-      const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
-      return res.status(400).render('movement_form', { error: 'Відправник і отримувач мають бути різними комірками', values: req.body, products, locations });
-    }
-    if (movement_type === 'transfer') {
-      const cap = await trx('warehouse_location as wl')
-        .where('wl.location_id', toLoc)
-        .select('wl.max_capacity', trx.raw('COALESCE((SELECT SUM(quantity) FROM inventory_stock WHERE location_id = ?), 0)::int as used', [toLoc]))
-        .first();
-      if (cap) {
-        if (cap.used + qty > cap.max_capacity) {
-          await trx.rollback();
-          const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
-          const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
-          return res.status(400).render('movement_form', { error: `Перевищено місткість комірки-отримувача (використано ${cap.used} з ${cap.max_capacity})`, values: req.body, products, locations });
-        }
-      }
-    }
-    await trx('inventory_movement').insert({
-      movement_type,
-      product_id: pid,
-      from_location_id: fromId,
-      to_location_id: toLoc,
-      quantity: qty,
-      reason: reason || null,
-      created_by: (created_by || '').trim(),
-    });
-    if (movement_type === 'transfer') {
-      await trx('inventory_stock').insert({ product_id: pid, location_id: fromId, quantity: 0 }).onConflict(['product_id', 'location_id']).ignore();
-      await trx('inventory_stock').insert({ product_id: pid, location_id: toLoc, quantity: 0 }).onConflict(['product_id', 'location_id']).ignore();
-      await trx('inventory_stock').where({ product_id: pid, location_id: fromId }).decrement('quantity', qty);
-      await trx('inventory_stock').where({ product_id: pid, location_id: toLoc }).increment('quantity', qty);
-    } else {
-      await trx('inventory_stock').insert({ product_id: pid, location_id: fromId, quantity: 0 }).onConflict(['product_id', 'location_id']).ignore();
-      await trx('inventory_stock').where({ product_id: pid, location_id: fromId }).decrement('quantity', qty);
-    }
-    await trx.commit();
+    await movementService.createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });
     res.redirect('/movements');
   } catch (err) {
-    await trx.rollback();
     const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     const error = err.code === '23514' ? 'Перевірте обмеження (різні комірки, наявність отримувача для transfer)' : err.message;
-    res.status(400).render('movement_form', { error, values: req.body, products, locations });
+    res.status(err.status || 400).render('movement_form', { error, values: req.body, products, locations });
   }
 });
 
