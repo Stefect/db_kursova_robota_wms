@@ -12,6 +12,7 @@
 - Переміщення та списання з контролем залишків і місткості комірок (транзакції, перевірки)
 - Аналітичні звіти (OLAP): 30+ SQL-запитів (агрегація, JOIN, CTE, віконні функції, set operations)
 - Інтеграційні тести БД (14 тестів, self-contained фікстури, транзакційний rollback)
+- М'яке видалення товарів (soft delete): колонка `deleted_at`, фільтрація у списку, маршрут `/products/:id/soft-delete`
 - Документація: `docs/schema.md`, `docs/queries.md`, `docs/normalization.md`
 - ER-діаграма (`docs/adr/diagram.mmd`) та ADR (`docs/adr/`)
 - Підготовка звітів лабораторних (`docs/lab3/`, `docs/lab4/`)

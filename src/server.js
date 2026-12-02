@@ -21,6 +21,7 @@ const lists = {
     fetch: (q = '') => {
       const query = db('product')
         .select('product_id', 'sku_code', 'name', 'unit', 'min_stock_level')
+        .whereNull('deleted_at')
         .orderBy('sku_code');
       if (q) query.where((b) => b.where('name', 'ilike', `%${q}%`).orWhere('sku_code', 'ilike', `%${q}%`));
       return query;
@@ -357,6 +358,13 @@ app.post('/products/:id/delete', async (req, res, next) => {
     if (err.code === '23503') return res.status(400).send('Неможливо видалити: є пов\'язані позиції/залишки/рухи. <a href="/products">Назад</a>');
     next(err);
   }
+});
+
+app.post('/products/:id/soft-delete', async (req, res, next) => {
+  try {
+    await db('product').where({ product_id: req.params.id }).whereNull('deleted_at').update({ deleted_at: db.fn.now() });
+    res.redirect('/products');
+  } catch (err) { next(err); }
 });
 
 app.get('/products/:id/edit', async (req, res, next) => {

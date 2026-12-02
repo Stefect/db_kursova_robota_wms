@@ -126,6 +126,14 @@ describe('Інтеграційні тести БД (WMS)', () => {
     expect(ids).not.toContain(sid);
   });
 
+  test('soft delete товару: деактивований товар не потрапляє у список', async () => {
+    const pid = await makeProduct(trx, 'softp');
+    await trx('product').where({ product_id: pid }).update({ deleted_at: trx.fn.now() });
+    const rows = await trx('product').whereNull('deleted_at').select('product_id');
+    const ids = rows.map(r => r.product_id);
+    expect(ids).not.toContain(pid);
+  });
+
   test('переміщення оновлює залишки в обох комірках і створює запис у журналі', async () => {
     const pid = await makeProduct(trx, 'tr');
     const fromLid = await makeLocation(trx, 'from');

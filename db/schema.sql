@@ -35,7 +35,8 @@ CREATE TABLE product (
     name            VARCHAR(100) NOT NULL,
     description     TEXT,
     unit            unit_type    NOT NULL DEFAULT 'piece',
-    min_stock_level INTEGER      NOT NULL DEFAULT 0 CHECK (min_stock_level >= 0)
+    min_stock_level INTEGER      NOT NULL DEFAULT 0 CHECK (min_stock_level >= 0),
+    deleted_at      TIMESTAMP    NULL
 );
 
 CREATE TABLE warehouse_location (

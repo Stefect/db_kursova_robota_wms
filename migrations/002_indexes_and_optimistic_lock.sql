@@ -2,6 +2,7 @@
 
 ALTER TABLE supplier ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE supplier ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL;
+ALTER TABLE product ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP NULL;
 
 CREATE INDEX IF NOT EXISTS idx_supply_order_supplier ON supply_order (supplier_id);
 CREATE INDEX IF NOT EXISTS idx_supply_item_product ON supply_item (product_id);
