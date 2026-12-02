@@ -3,7 +3,6 @@ const { db } = require('../db');
 async function receiveOrder(orderId) {
   const trx = await db.transaction();
   try {
-    // Lock ordering: warehouse_location (capacity) -> inventory_stock (upsert).
     const updated = await trx('supply_order')
       .where({ order_id: orderId, status: 'draft' })
       .update({ status: 'received' })
@@ -29,7 +28,9 @@ async function receiveOrder(orderId) {
     for (const it of items) {
       planned[it.location_id] = (planned[it.location_id] || 0) + it.quantity;
     }
-    for (const [locId, addQty] of Object.entries(planned)) {
+    const plannedIds = Object.keys(planned).map(Number).sort((a, b) => a - b);
+    for (const locId of plannedIds) {
+      const addQty = planned[locId];
       const loc = await trx('warehouse_location').where('location_id', locId).forUpdate().first();
       if (!loc) continue;
       const usedRow = await trx('inventory_stock').where('location_id', locId).sum('quantity as used').first();
@@ -42,7 +43,8 @@ async function receiveOrder(orderId) {
       }
     }
 
-    for (const it of items) {
+    const orderedItems = [...items].sort((a, b) => (a.location_id - b.location_id) || (a.product_id - b.product_id));
+    for (const it of orderedItems) {
       await trx('inventory_stock')
         .insert({ product_id: it.product_id, location_id: it.location_id, quantity: it.quantity })
         .onConflict(['product_id', 'location_id'])

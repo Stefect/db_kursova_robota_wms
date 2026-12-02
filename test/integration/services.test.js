@@ -36,6 +36,8 @@ async function makeLocation(suffix, cap = 1000) {
 async function cleanup(ids) {
   if (ids.productIds?.length) await db('inventory_movement').whereIn('product_id', ids.productIds).del();
   if (ids.movementIds?.length) await db('inventory_movement').whereIn('movement_id', ids.movementIds).del();
+  if (ids.orderIds?.length) await db('supply_item').whereIn('order_id', ids.orderIds).del();
+  if (ids.orderIds?.length) await db('supply_order').whereIn('order_id', ids.orderIds).del();
   if (ids.orderId) await db('supply_item').where({ order_id: ids.orderId }).del();
   if (ids.orderId) await db('supply_order').where({ order_id: ids.orderId }).del();
   if (ids.productIds?.length) await db('inventory_stock').whereIn('product_id', ids.productIds).del();
@@ -165,5 +167,60 @@ describe('Сервіси (інтеграційні)', () => {
     const mv = await db('inventory_movement').where({ product_id: pid, created_by: 'test' }).first();
     expect(mv).toBeTruthy();
     ids.movementIds.push(mv.movement_id);
+  });
+
+  test('receiveOrder і createMovement паралельно на спільних комірках: без deadlock', async () => {
+    const stamp = Date.now();
+    const sid = await makeSupplier('dl' + stamp);
+    const pidA = await makeProduct('dlA' + stamp);
+    const pidB = await makeProduct('dlB' + stamp);
+    const lidA = await makeLocation('dlA' + stamp, 5000);
+    const lidB = await makeLocation('dlB' + stamp, 5000);
+    ids.supplierIds.push(sid);
+    ids.productIds.push(pidA, pidB);
+    ids.locationIds.push(lidA, lidB);
+    ids.orderIds = [];
+    await db('inventory_stock').insert({ product_id: pidA, location_id: lidA, quantity: 200 });
+    await db('inventory_stock').insert({ product_id: pidB, location_id: lidB, quantity: 0 });
+
+    const rounds = 5;
+    for (let i = 0; i < rounds; i += 1) {
+      const [order] = await db('supply_order').insert({
+        order_number: `SVC-DL-${stamp}-${i}`,
+        supplier_id: sid,
+        status: 'draft',
+      }).returning('order_id');
+      const orderId = order.order_id;
+      ids.orderIds.push(orderId);
+      await db('supply_item').insert([
+        { order_id: orderId, product_id: pidA, location_id: lidA, quantity: 2, unit_price: 1, batch_number: `DLA${i}` },
+        { order_id: orderId, product_id: pidB, location_id: lidB, quantity: 2, unit_price: 1, batch_number: `DLB${i}` },
+      ]);
+
+      const results = await Promise.allSettled([
+        orderService.receiveOrder(orderId),
+        movementService.createMovement({
+          movement_type: 'transfer',
+          product_id: pidA,
+          from_location_id: lidA,
+          to_location_id: lidB,
+          quantity: 3,
+          reason: 'deadlock-test',
+          created_by: 'test',
+        }),
+      ]);
+
+      for (const res of results) {
+        if (res.status === 'rejected') {
+          expect(res.reason?.code).not.toBe('40P01');
+          throw res.reason;
+        }
+      }
+    }
+
+    const fromStock = await db('inventory_stock').where({ product_id: pidA, location_id: lidA }).first();
+    const toStock = await db('inventory_stock').where({ product_id: pidA, location_id: lidB }).first();
+    expect(fromStock.quantity).toBe(200 + rounds * 2 - rounds * 3);
+    expect(toStock.quantity).toBe(rounds * 3);
   });
 });

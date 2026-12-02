@@ -8,7 +8,14 @@ async function createMovement({ movement_type, product_id, from_location_id, to_
 
   const trx = await db.transaction();
   try {
-    // Lock ordering: inventory_stock (source) -> warehouse_location (destination capacity).
+    const locationIds = movement_type === 'transfer' ? [fromId, toLoc] : [fromId];
+    const orderedIds = [...new Set(locationIds)].sort((a, b) => a - b);
+    const locations = new Map();
+    for (const locId of orderedIds) {
+      const loc = await trx('warehouse_location').where('location_id', locId).forUpdate().first();
+      if (loc) locations.set(locId, loc);
+    }
+
     const stockRow = await trx('inventory_stock').where({ product_id: pid, location_id: fromId }).select('quantity').forUpdate().first();
     const available = stockRow ? stockRow.quantity : 0;
     if (available < qty) {
@@ -24,16 +31,16 @@ async function createMovement({ movement_type, product_id, from_location_id, to_
       throw err;
     }
     if (movement_type === 'transfer') {
-      const cap = await trx('warehouse_location as wl')
-        .where('wl.location_id', toLoc)
-        .forUpdate()
-        .select('wl.max_capacity', trx.raw('COALESCE((SELECT SUM(quantity) FROM inventory_stock WHERE location_id = ?), 0)::int as used', [toLoc]))
-        .first();
-      if (cap && cap.used + qty > cap.max_capacity) {
-        await trx.rollback();
-        const err = new Error(`Перевищено місткість комірки-отримувача (завантажено ${cap.used} з ${cap.max_capacity}).`);
-        err.status = 400;
-        throw err;
+      const dest = locations.get(toLoc);
+      if (dest) {
+        const usedRow = await trx('inventory_stock').where('location_id', toLoc).sum('quantity as used').first();
+        const used = Number(usedRow?.used || 0);
+        if (used + qty > dest.max_capacity) {
+          await trx.rollback();
+          const err = new Error(`Перевищено місткість комірки-отримувача (завантажено ${used} з ${dest.max_capacity}).`);
+          err.status = 400;
+          throw err;
+        }
       }
     }
 
