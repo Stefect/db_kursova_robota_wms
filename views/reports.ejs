@@ -141,5 +141,11 @@
     <% (mvStockSummary || []).forEach(r => { %><tr><td><%= r.sku_code %></td><td><%= r.name %></td><td><%= r.total_qty %></td><td><%= r.locations_cnt %></td></tr><% }) %>
   </tbody></table>
 </section>
+<section>
+  <h2>Рейтинг постачальників (CTE + віконні функції)</h2>
+  <table><thead><tr><th>Ранг</th><th>Постачальник</th><th>Накладних</th><th>Вартість</th><th>Частка, %</th></tr></thead><tbody>
+    <% supplierRanking.forEach(r => { %><tr><td><%= r.rnk %></td><td><%= r.company_name %></td><td><%= r.orders_cnt %></td><td><%= r.total_value %></td><td><%= r.share_pct %></td></tr><% }) %>
+  </tbody></table>
+</section>
 </body>
 </html>

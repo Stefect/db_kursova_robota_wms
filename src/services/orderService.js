@@ -1,5 +1,18 @@
 const { db } = require('../db');
 
+function httpError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+async function cancelOrder(orderId) {
+  const affected = await db('supply_order')
+    .where({ order_id: orderId, status: 'draft' })
+    .update({ status: 'cancelled' });
+  if (affected === 0) throw httpError(409, 'Скасувати можна лише наявну накладну в статусі «чернетка».');
+}
+
 async function receiveOrder(orderId) {
   const trx = await db.transaction();
   try {
@@ -65,6 +78,13 @@ async function createOrderWithItems(payload) {
 
   const trx = await db.transaction();
   try {
+    const supplier = await trx('supplier').where({ supplier_id: data.supplier_id }).whereNull('deleted_at').forShare().first();
+    if (!supplier) throw httpError(400, 'Постачальник не існує або деактивований.');
+
+    const productIds = [...new Set(data.items.map((it) => it.product_id))];
+    const active = await trx('product').whereIn('product_id', productIds).whereNull('deleted_at').forShare().select('product_id');
+    if (active.length !== productIds.length) throw httpError(400, 'Один із товарів не існує або деактивований.');
+
     const [order] = await trx('supply_order').insert({
       order_number: data.order_number,
       supplier_id: data.supplier_id,
@@ -88,12 +108,17 @@ async function createOrderWithItems(payload) {
     }
     await trx('supply_order').where({ order_id: orderId }).update({ total_cost: total });
 
+    const created = await trx('supply_order').where({ order_id: orderId }).first();
+    created.items = await trx('supply_item').where({ order_id: orderId }).orderBy('product_id');
+
     await trx.commit();
-    return orderId;
+    return created;
   } catch (err) {
     try { await trx.rollback(); } catch (e) { /* already rolled back */ }
+    if (err.code === '23505') throw httpError(409, 'Накладна з таким номером уже існує або товар повторюється в позиціях.');
+    if (err.code === '23503') throw httpError(400, 'Посилання на неіснуючий запис (комірка, товар або постачальник).');
     throw err;
   }
 }
 
-module.exports = { receiveOrder, createOrderWithItems };
+module.exports = { receiveOrder, createOrderWithItems, cancelOrder };

@@ -4,6 +4,8 @@ const express = require('express');
 const { db } = require('./db');
 const orderService = require('./services/orderService');
 const movementService = require('./services/movementService');
+const locationService = require('./services/locationService');
+const { getSupplierRanking } = require('./queries/supplierRanking');
 
 const app = express();
 app.set('view engine', 'ejs');
@@ -266,7 +268,10 @@ app.post('/suppliers/:id/delete', async (req, res, next) => {
 
 app.post('/suppliers/:id/soft-delete', async (req, res, next) => {
   try {
-    await db('supplier').where({ supplier_id: req.params.id }).whereNull('deleted_at').update({ deleted_at: db.fn.now() });
+    const affected = await db('supplier').where({ supplier_id: req.params.id }).whereNull('deleted_at').update({ deleted_at: db.fn.now() });
+    if (affected === 0) {
+      return res.status(409).send('Постачальника не знайдено або вже деактивовано. <a href="/suppliers">Назад</a>');
+    }
     res.redirect('/suppliers');
   } catch (err) { next(err); }
 });
@@ -303,20 +308,12 @@ app.get('/locations/:id/edit', async (req, res, next) => {
 });
 
 app.post('/locations/:id', async (req, res, next) => {
-  const { location_code, zone, shelf_number, max_capacity } = req.body;
   try {
-    await db('warehouse_location').where({ location_id: req.params.id }).update({
-      location_code: location_code.trim(),
-      zone: zone.trim(),
-      shelf_number: shelf_number.trim(),
-      max_capacity: Number(max_capacity),
-    });
+    await locationService.updateLocation(req.params.id, req.body);
     res.redirect('/locations');
   } catch (err) {
-    const messages = { '23505': 'Комірка з таким кодом або (зона, стелаж) вже існує', '23514': 'Місткість має бути > 0' };
-    const error = messages[err.code];
-    if (!error) return next(err);
-    res.status(400).render('location_form', { error, values: { ...req.body, location_id: req.params.id } });
+    if (!err.status) return next(err);
+    res.status(err.status).render('location_form', { error: err.message, values: { ...req.body, location_id: req.params.id } });
   }
 });
 
@@ -362,7 +359,10 @@ app.post('/products/:id/delete', async (req, res, next) => {
 
 app.post('/products/:id/soft-delete', async (req, res, next) => {
   try {
-    await db('product').where({ product_id: req.params.id }).whereNull('deleted_at').update({ deleted_at: db.fn.now() });
+    const affected = await db('product').where({ product_id: req.params.id }).whereNull('deleted_at').update({ deleted_at: db.fn.now() });
+    if (affected === 0) {
+      return res.status(409).send('Товар не знайдено або вже деактивовано. <a href="/products">Назад</a>');
+    }
     res.redirect('/products');
   } catch (err) { next(err); }
 });
@@ -384,13 +384,13 @@ app.get('/orders/new', async (req, res, next) => {
 });
 
 app.post('/orders', async (req, res, next) => {
-  const { order_number, supplier_id, supply_date, total_cost } = req.body;
+  const { order_number, supplier_id, supply_date } = req.body;
   try {
     await db('supply_order').insert({
       order_number: order_number.trim(),
       supplier_id: Number(supplier_id),
       supply_date: supply_date ? new Date(supply_date) : new Date(),
-      total_cost: Number(total_cost) || 0,
+      total_cost: 0,
       status: 'draft',
     });
     res.redirect('/orders');
@@ -421,7 +421,7 @@ app.get('/orders/:id', async (req, res, next) => {
 
 app.get('/orders/:id/items/new', async (req, res, next) => {
   try {
-    const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
+    const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     res.render('order_item_form', { error: null, values: {}, order_id: req.params.id, products, locations });
   } catch (err) { next(err); }
@@ -431,9 +431,11 @@ app.post('/orders/:id/items', async (req, res, next) => {
   const { product_id, location_id, quantity, unit_price, batch_number, expiry_date } = req.body;
   const trx = await db.transaction();
   try {
-    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').first();
+    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').forUpdate().first();
     if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
     if (o.status !== 'draft') { await trx.rollback(); return res.status(400).send('Додавати позиції можна лише до чернетки. <a href="/orders">Назад</a>'); }
+    const product = await trx('product').where({ product_id: Number(product_id) }).whereNull('deleted_at').forShare().first();
+    if (!product) { await trx.rollback(); return res.status(400).send('Товар не існує або деактивований. <a href="/orders">Назад</a>'); }
     await trx('supply_item').insert({
       order_id: req.params.id,
       product_id: Number(product_id),
@@ -450,7 +452,7 @@ app.post('/orders/:id/items', async (req, res, next) => {
     res.redirect('/orders/' + req.params.id);
   } catch (err) {
     await trx.rollback();
-    const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
+    const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     const error = err.code === '23505' ? 'Цей товар вже є в накладній' : err.message;
     res.status(400).render('order_item_form', { error, values: req.body, order_id: req.params.id, products, locations });
@@ -469,15 +471,18 @@ app.post('/orders/:id/receive', async (req, res, next) => {
 
 app.post('/orders/:id/cancel', async (req, res, next) => {
   try {
-    await db('supply_order').where({ order_id: req.params.id, status: 'draft' }).update({ status: 'cancelled' });
+    await orderService.cancelOrder(req.params.id);
     res.redirect('/orders/' + req.params.id);
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (!err.status) return next(err);
+    res.status(err.status).send(`${err.message} <a href="/orders">Назад</a>`);
+  }
 });
 
 app.post('/orders/:id/items/:productId/delete', async (req, res, next) => {
   const trx = await db.transaction();
   try {
-    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').first();
+    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').forUpdate().first();
     if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
     if (o.status !== 'draft') { await trx.rollback(); return res.status(400).send('Видаляти позиції можна лише з чернетки. <a href="/orders">Назад</a>'); }
     await trx('supply_item').where({ order_id: req.params.id, product_id: req.params.productId }).del();
@@ -495,7 +500,7 @@ app.post('/orders/:id/items/:productId/delete', async (req, res, next) => {
 app.post('/orders/:id/delete', async (req, res, next) => {
   const trx = await db.transaction();
   try {
-    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').first();
+    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').forUpdate().first();
     if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
     if (o.status === 'received') { await trx.rollback(); return res.status(400).send('Неможливо видалити оприбутковану накладну (залишки вже змінено). <a href="/orders">Назад</a>'); }
     await trx('supply_item').where({ order_id: req.params.id }).del();
@@ -511,8 +516,8 @@ app.post('/orders/:id/delete', async (req, res, next) => {
 // Створення накладної з позиціями в одній транзакції (complex creation)
 app.post('/orders/with-items', async (req, res, next) => {
   try {
-    const id = await orderService.createOrderWithItems(req.body);
-    res.status(201).json({ order_id: id });
+    const order = await orderService.createOrderWithItems(req.body);
+    res.status(201).json(order);
   } catch (err) {
     if (!err.status) return next(err);
     res.status(err.status).json({ error: err.message });
@@ -522,7 +527,7 @@ app.post('/orders/with-items', async (req, res, next) => {
 // Переміщення і списання
 app.get('/movements/new', async (req, res, next) => {
   try {
-    const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
+    const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     res.render('movement_form', { error: null, values: {}, products, locations });
   } catch (err) { next(err); }
@@ -534,7 +539,7 @@ app.post('/movements', async (req, res, next) => {
     await movementService.createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });
     res.redirect('/movements');
   } catch (err) {
-    const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
+    const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     const error = err.code === '23514' ? 'Перевірте обмеження (різні комірки, наявність отримувача для transfer)' : err.message;
     res.status(err.status || 400).render('movement_form', { error, values: req.body, products, locations });
@@ -562,7 +567,7 @@ app.get('/reports', async (req, res, next) => {
       run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY total_qty DESC`),
       run(`SELECT zone, COUNT(*)::int AS locations_cnt, SUM(max_capacity)::int AS total_cap FROM warehouse_location GROUP BY zone ORDER BY zone`),
       run(`SELECT movement_type, created_by, COUNT(*)::int AS cnt, COALESCE(SUM(quantity),0)::int AS total_qty FROM inventory_movement GROUP BY movement_type, created_by ORDER BY movement_type, created_by`),
-      run(`SELECT p.sku_code, p.name, COUNT(si.order_id)::int AS supplies_cnt, COALESCE(ROUND(AVG(si.unit_price)::numeric,2),0) AS avg_price, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM product p LEFT JOIN supply_item si ON si.product_id = p.product_id LEFT JOIN supply_order o ON o.order_id = si.order_id AND o.status = 'received' GROUP BY p.product_id, p.sku_code, p.name ORDER BY p.sku_code`),
+      run(`SELECT p.sku_code, p.name, COUNT(si.order_id)::int AS supplies_cnt, COALESCE(ROUND(AVG(si.unit_price)::numeric,2),0) AS avg_price, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM product p LEFT JOIN (supply_item si JOIN supply_order o ON o.order_id = si.order_id AND o.status = 'received') ON si.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY p.sku_code`),
       run(`SELECT l.location_code, l.zone, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM warehouse_location l LEFT JOIN inventory_stock st ON st.location_id = l.location_id GROUP BY l.location_id, l.location_code, l.zone HAVING COALESCE(SUM(st.quantity),0) > 100 ORDER BY total_qty DESC`),
       run(`SELECT s.company_name, COUNT(o.order_id)::int AS orders_cnt, COALESCE(SUM(o.total_cost),0)::numeric AS total_cost FROM supplier s LEFT JOIN supply_order o ON o.supplier_id = s.supplier_id GROUP BY s.supplier_id, s.company_name HAVING COALESCE(SUM(o.total_cost),0) > 30000 ORDER BY total_cost DESC`),
       run(`SELECT p.sku_code, p.name, COUNT(st.location_id)::int AS locs_cnt FROM product p JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name HAVING COUNT(st.location_id) > 1 ORDER BY locs_cnt DESC, p.sku_code`),
@@ -582,6 +587,7 @@ app.get('/reports', async (req, res, next) => {
       run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty, DENSE_RANK() OVER (ORDER BY COALESCE(SUM(st.quantity),0) DESC)::int AS rnk FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY rnk, p.sku_code`),
       run(`SELECT p.sku_code, p.name, p.min_stock_level, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name, p.min_stock_level HAVING COALESCE(SUM(st.quantity),0) < p.min_stock_level ORDER BY total_qty`),
     ]);
+    const supplierRanking = await getSupplierRanking(db);
     let mvStockSummary = { rows: [] };
     try { mvStockSummary = await db.raw('SELECT * FROM mv_product_stock_summary ORDER BY total_qty DESC'); } catch (e) { /* MV may not exist */ }
     res.render('reports', {
@@ -613,6 +619,7 @@ app.get('/reports', async (req, res, next) => {
       denseRankByStock: denseRankByStock.rows,
       lowStock: lowStock.rows,
       mvStockSummary: mvStockSummary.rows,
+      supplierRanking,
     });
   } catch (err) { next(err); }
 });
@@ -624,6 +631,10 @@ app.use((err, req, res, next) => {
 });
 
 const port = process.env.PORT || 3000;
-app.listen(port, () => {
-  console.log(`WMS працює: http://localhost:${port}`);
-});
+if (require.main === module) {
+  app.listen(port, () => {
+    console.log(`WMS працює: http://localhost:${port}`);
+  });
+}
+
+module.exports = { app };

@@ -120,12 +120,14 @@ describe('Сервіси (інтеграційні)', () => {
     const pid = await makeProduct('cwi');
     const lid = await makeLocation('cwi');
     ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
-    const orderId = await orderService.createOrderWithItems({
+    const created = await orderService.createOrderWithItems({
       order_number: 'SVC-CWI-' + Date.now(),
       supplier_id: sid,
       items: [{ product_id: pid, location_id: lid, quantity: 2, unit_price: 5.5, batch_number: 'B' }],
     });
+    const orderId = created.order_id;
     ids.orderId = orderId;
+    expect(created.items).toHaveLength(1);
     const o = await db('supply_order').where({ order_id: orderId }).first();
     expect(o.status).toBe('draft');
     expect(Number(o.total_cost)).toBeCloseTo(11.0, 2);
@@ -149,6 +151,45 @@ describe('Сервіси (інтеграційні)', () => {
     })).rejects.toThrow();
     const orders = await db('supply_order').where({ order_number: orderNumber });
     expect(orders.length).toBe(0);
+  });
+
+  test('createOrderWithItems: дубль номера накладної -> 409', async () => {
+    const sid = await makeSupplier('dup');
+    const pid = await makeProduct('dup');
+    const lid = await makeLocation('dup');
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    const payload = {
+      order_number: 'SVC-DUP-' + Date.now(),
+      supplier_id: sid,
+      items: [{ product_id: pid, location_id: lid, quantity: 1, unit_price: 1, batch_number: 'B' }],
+    };
+    const created = await orderService.createOrderWithItems(payload);
+    ids.orderId = created.order_id;
+    await expect(orderService.createOrderWithItems(payload)).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('createOrderWithItems: деактивований постачальник -> 400', async () => {
+    const sid = await makeSupplier('inactive');
+    const pid = await makeProduct('inactive');
+    const lid = await makeLocation('inactive');
+    ids.supplierIds.push(sid); ids.productIds.push(pid); ids.locationIds.push(lid);
+    await db('supplier').where({ supplier_id: sid }).update({ deleted_at: db.fn.now() });
+    await expect(orderService.createOrderWithItems({
+      order_number: 'SVC-INACT-' + Date.now(),
+      supplier_id: sid,
+      items: [{ product_id: pid, location_id: lid, quantity: 1, unit_price: 1, batch_number: 'B' }],
+    })).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('cancelOrder: скасовує чернетку, повторне скасування -> 409', async () => {
+    const sid = await makeSupplier('cancel');
+    ids.supplierIds.push(sid);
+    const [order] = await db('supply_order').insert({ order_number: 'SVC-CANCEL-' + Date.now(), supplier_id: sid, status: 'draft' }).returning('order_id');
+    ids.orderId = order.order_id;
+    await orderService.cancelOrder(order.order_id);
+    const o = await db('supply_order').where({ order_id: order.order_id }).first();
+    expect(o.status).toBe('cancelled');
+    await expect(orderService.cancelOrder(order.order_id)).rejects.toMatchObject({ status: 409 });
   });
 
   test('createMovement: transfer оновлює залишки і створює запис', async () => {

@@ -21,9 +21,12 @@ ORDER BY total_qty DESC;
 
 Приклад виводу:
 | sku_code | name | total_qty |
-|----------|------|-----------|
-| SKU-UTP-5E | Кабель вита пара UTP Cat5e | 30 |
+|---|---|---|
+| SKU-PATCH-1M | Патчкорд UTP 1м | 495 |
 | SKU-RJ45-100 | Конектори RJ-45 | 100 |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e | 30 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | 20 |
+| SKU-ROUTER-AC | Маршрутизатор Wi-Fi AC1200 | 10 |
 
 ---
 
@@ -45,6 +48,9 @@ ORDER BY total_qty;
 Пояснення:
 - HAVING фільтрує групи за умовою порівняння суми залишків з мінімумом.
 - Використовується у звіті "Товари нижче мінімуму".
+
+Приклад виводу:
+На демо-даних із `db/schema.sql` запит повертає 0 рядків: усі товари мають залишок не нижче мінімального.
 
 ---
 
@@ -69,6 +75,13 @@ ORDER BY total_value DESC;
 - Фільтр за статусом 'received' у JOIN-умові.
 - Агрегація SUM(quantity * unit_price) за постачальником.
 
+Приклад виводу:
+| company_name | orders_cnt | total_value |
+|---|---|---|
+| ТОВ ЕлектроПостач | 1 | 105000.00 |
+| ТОВ КабельТрейд | 1 | 42000.00 |
+| ПрАТ ТехноСвіт | 1 | 18500.00 |
+
 ---
 
 ## Запит 4: Частка товару у загальному залишку (віконна функція)
@@ -91,6 +104,15 @@ ORDER BY share_pct DESC NULLS LAST;
 - Підзапит обчислює загальний залишок по складу.
 - NULLIF захищає від ділення на нуль.
 - Результат — відсоток частки кожного товару.
+
+Приклад виводу:
+| sku_code | name | total_qty | share_pct |
+|---|---|---|---|
+| SKU-PATCH-1M | Патчкорд UTP 1м | 495 | 75.57 |
+| SKU-RJ45-100 | Конектори RJ-45 | 100 | 15.27 |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e | 30 | 4.58 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | 20 | 3.05 |
+| SKU-ROUTER-AC | Маршрутизатор Wi-Fi AC1200 | 10 | 1.53 |
 
 ---
 
@@ -118,6 +140,14 @@ ORDER BY locs_cnt DESC, sku_code;
 - Зовнішній запит фільтрує товари з більш ніж однією коміркою.
 - Використовується для аналізу розподілу запасів.
 
+Приклад виводу:
+| sku_code | name | locs_cnt | avg_qty |
+|---|---|---|---|
+| SKU-PATCH-1M | Патчкорд UTP 1м | 2 | 247.50 |
+| SKU-RJ45-100 | Конектори RJ-45 | 2 | 50.00 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | 2 | 10.00 |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e | 2 | 15.00 |
+
 ---
 
 ## Запит 6: Рейтинг товарів за залишком (DENSE_RANK)
@@ -138,6 +168,15 @@ ORDER BY rnk, p.sku_code;
 Пояснення:
 - Віконна функція DENSE_RANK присвоює ранг без пропусків.
 - Агрегація виконується в GROUP BY, ранжування — поверх результату.
+
+Приклад виводу:
+| sku_code | name | total_qty | rnk |
+|---|---|---|---|
+| SKU-PATCH-1M | Патчкорд UTP 1м | 495 | 1 |
+| SKU-RJ45-100 | Конектори RJ-45 | 100 | 2 |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e | 30 | 3 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | 20 | 4 |
+| SKU-ROUTER-AC | Маршрутизатор Wi-Fi AC1200 | 10 | 5 |
 
 ---
 
@@ -167,6 +206,15 @@ ORDER BY m.month DESC, m.total_value DESC;
 - Зовнішній запит приєднує назву постачальника.
 - Демонструє використання `WITH` (Common Table Expression).
 
+Приклад виводу:
+| company_name | month | total_value |
+|---|---|---|
+| ТОВ ЕлектроПостач | 2026-12-01 00:00:00 | 105000.00 |
+| ТОВ КабельТрейд | 2026-12-01 00:00:00 | 42000.00 |
+| ПрАТ ТехноСвіт | 2026-12-01 00:00:00 | 18500.00 |
+
+Значення `month` залежить від дати завантаження демо-даних.
+
 ---
 
 ## Запит 8: Товари з рухами або залишками (UNION)
@@ -188,3 +236,47 @@ ORDER BY sku_code;
 Пояснення:
 - UNION об'єднує результати двох запитів без дублікатів.
 - Демонструє операцію над множинами (set operation).
+
+Приклад виводу:
+| sku_code | name |
+|---|---|
+| SKU-PATCH-1M | Патчкорд UTP 1м |
+| SKU-RJ45-100 | Конектори RJ-45 |
+| SKU-ROUTER-AC | Маршрутизатор Wi-Fi AC1200 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e |
+
+---
+
+## Запит 9: Рейтинг постачальників за вартістю отриманих накладних
+
+Бізнес-питання: Хто з постачальників дає найбільшу частку отриманих постачань?
+
+SQL-запит:
+```sql
+WITH supplier_totals AS (
+  SELECT s.supplier_id, s.company_name,
+         COUNT(DISTINCT o.order_id)::int AS orders_cnt,
+         SUM(si.quantity * si.unit_price) AS total_value
+  FROM supplier s
+  JOIN supply_order o ON o.supplier_id = s.supplier_id AND o.status = 'received'
+  JOIN supply_item si ON si.order_id = o.order_id
+  GROUP BY s.supplier_id, s.company_name
+)
+SELECT company_name, orders_cnt, total_value,
+       RANK() OVER (ORDER BY total_value DESC)::int AS rnk,
+       ROUND(100.0 * total_value / NULLIF(SUM(total_value) OVER (), 0), 2) AS share_pct
+FROM supplier_totals
+ORDER BY rnk, company_name;
+```
+
+Пояснення:
+- CTE `supplier_totals` рахує кількість і вартість отриманих накладних за постачальником.
+- `RANK()` визначає місце, `SUM(...) OVER ()` дає загальну суму для обчислення частки.
+
+Приклад виводу:
+| company_name | orders_cnt | total_value | rnk | share_pct |
+|---|---|---|---|---|
+| ТОВ ЕлектроПостач | 1 | 105000.00 | 1 | 63.44 |
+| ТОВ КабельТрейд | 1 | 42000.00 | 2 | 25.38 |
+| ПрАТ ТехноСвіт | 1 | 18500.00 | 3 | 11.18 |

@@ -1,8 +1,9 @@
 -- =====================================================================
--- Logistics WMS: схема PostgreSQL (перенесено з лабораторних 2-3)
+-- Logistics WMS: схема PostgreSQL 
 -- Виконувати в базі logistics. Скрипт видаляє і створює об'єкти заново.
 -- =====================================================================
 
+DROP MATERIALIZED VIEW IF EXISTS mv_product_stock_summary;
 DROP TABLE IF EXISTS inventory_movement;
 DROP TABLE IF EXISTS inventory_stock;
 DROP TABLE IF EXISTS supply_item;
@@ -92,7 +93,7 @@ CREATE TABLE inventory_movement (
     )
 );
 
--- Індекси (вимога курсової: щонайменше 2-3 індекси)
+-- Індекси 
 CREATE INDEX idx_supply_order_supplier ON supply_order (supplier_id);
 CREATE INDEX idx_supply_item_product ON supply_item (product_id);
 CREATE INDEX idx_supply_item_location ON supply_item (location_id);
@@ -102,7 +103,7 @@ CREATE INDEX idx_inventory_movement_from ON inventory_movement (from_location_id
 CREATE INDEX idx_inventory_movement_to ON inventory_movement (to_location_id);
 CREATE INDEX idx_supplier_deleted_at ON supplier (deleted_at);
 
--- Тестові дані (з лабораторної 2)
+-- Тестові дані
 INSERT INTO supplier (company_name, contact_person, phone, email, address) VALUES
 ('ТОВ ЕлектроПостач',     'Олексій Коваленко', '+380441112233', 'info@electro.ua',     'м. Київ, вул. Польова, 21'),
 ('ПП Логістік Плюс',      'Марія Бондаренко',  '+380502223344', 'sales@logplus.com',   'м. Львів, вул. Зелена, 105'),
