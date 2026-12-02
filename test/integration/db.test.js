@@ -94,6 +94,40 @@ describe('Інтеграційні тести БД (WMS)', () => {
     expect(Number(items.cnt)).toBe(0);
   });
 
+  test('додавання позиції до оприбуткованої накладної заборонено (400), позиція не створюється', async () => {
+    const sid = await makeSupplier(trx, 'locked');
+    const pid = await makeProduct(trx, 'locked');
+    const lid = await makeLocation(trx, 'locked');
+    const [order] = await trx('supply_order').insert({ order_number: 'TEST-LOCKED', supplier_id: sid, status: 'received' }).returning('order_id');
+    const orderId = order.order_id;
+
+    const inner = await trx.transaction();
+    let statusCode = null;
+    try {
+      const o = await inner('supply_order').where({ order_id: orderId }).select('status').first();
+      if (!o) {
+        await inner.rollback();
+        statusCode = 404;
+      } else if (o.status !== 'draft') {
+        await inner.rollback();
+        statusCode = 400;
+      } else {
+        await inner('supply_item').insert({ order_id: orderId, product_id: pid, location_id: lid, quantity: 1, unit_price: 5.00, batch_number: 'B-LOCKED' });
+        await inner.commit();
+        statusCode = 302;
+      }
+    } catch (err) {
+      await inner.rollback();
+      throw err;
+    }
+
+    const items = await trx('supply_item').where({ order_id: orderId }).count('* as cnt').first();
+    const st = await trx('supply_order').where({ order_id: orderId }).select('status').first();
+    expect(statusCode).toBe(400);
+    expect(Number(items.cnt)).toBe(0);
+    expect(st.status).toBe('received');
+  });
+
   test('CHECK: залишок не може бути від\'ємним при оновленні', async () => {
     const pid = await makeProduct(trx, 'mv');
     const lid = await makeLocation(trx, 'mv');

@@ -429,8 +429,12 @@ app.get('/orders/:id/items/new', async (req, res, next) => {
 
 app.post('/orders/:id/items', async (req, res, next) => {
   const { product_id, location_id, quantity, unit_price, batch_number, expiry_date } = req.body;
+  const trx = await db.transaction();
   try {
-    await db('supply_item').insert({
+    const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').first();
+    if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
+    if (o.status !== 'draft') { await trx.rollback(); return res.status(400).send('Додавати позиції можна лише до чернетки. <a href="/orders">Назад</a>'); }
+    await trx('supply_item').insert({
       order_id: req.params.id,
       product_id: Number(product_id),
       location_id: Number(location_id),
@@ -439,11 +443,13 @@ app.post('/orders/:id/items', async (req, res, next) => {
       batch_number: batch_number.trim(),
       expiry_date: expiry_date || null,
     });
-    await db('supply_order').where({ order_id: req.params.id }).update({
-      total_cost: db('supply_item').where('order_id', req.params.id).sum(db.raw('quantity * unit_price')),
+    await trx('supply_order').where({ order_id: req.params.id }).update({
+      total_cost: trx('supply_item').where('order_id', req.params.id).sum(db.raw('quantity * unit_price')),
     });
+    await trx.commit();
     res.redirect('/orders/' + req.params.id);
   } catch (err) {
+    await trx.rollback();
     const products = await db('product').select('product_id', 'sku_code', 'name').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     const error = err.code === '23505' ? 'Цей товар вже є в накладній' : err.message;
