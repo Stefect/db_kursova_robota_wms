@@ -86,6 +86,7 @@ afterAll(async () => {
     await db('product').where({ product_id: product.product_id }).del();
   }
   await db('warehouse_location').where({ location_code: `HTTP-L-${stamp}` }).del();
+  await db.raw('REFRESH MATERIALIZED VIEW mv_product_stock_summary');
   await new Promise((resolve) => server.close(resolve));
   await db.destroy();
 });
@@ -116,6 +117,54 @@ describe('HTTP-маршрути (інтеграційні)', () => {
   test('сторінка накладних містить кнопку створення накладної', async () => {
     const html = await (await get('/orders')).text();
     expect(html).toContain('href="/orders/new">Нова накладна</a>');
+  });
+
+  test('нульові залишки не відображаються у списку та звітах по запасах', async () => {
+    const stocked = await seedProduct('nzstk');
+    const empty = await seedProduct('nzempty');
+    const stockedCode = `HTTP-X-nzstk-${stamp}`;
+    const emptyCode = `HTTP-X-nzempty-${stamp}`;
+    const stockedLocation = await seedLocation('nzstock');
+    const emptyLocation = await seedLocation('nzempty');
+    const emptyLocationCode = `HTTP-X-nzempty-${stamp}`;
+    await db('inventory_stock').insert([
+      { product_id: stocked, location_id: stockedLocation, quantity: 5 },
+      { product_id: stocked, location_id: emptyLocation, quantity: 0 },
+      { product_id: empty, location_id: emptyLocation, quantity: 0 },
+    ]);
+
+    const stockHtml = await (await get(`/stock?q=${stockedCode}`)).text();
+    expect(stockHtml).toContain(`HTTP-X-nzstock-${stamp}`);
+    expect(stockHtml).not.toContain(emptyLocationCode);
+    const emptyStockHtml = await (await get(`/stock?q=${emptyCode}`)).text();
+    expect(emptyStockHtml).toContain('Немає даних');
+
+    await db.raw('REFRESH MATERIALIZED VIEW mv_product_stock_summary');
+    const reportsHtml = await (await get('/reports')).text();
+    const stockByProduct = reportsHtml.split('<h3>2.1 Залишки по товарах</h3>')[1].split('<h3>2.2')[0];
+    expect(stockByProduct).toContain(stockedCode);
+    expect(stockByProduct).not.toContain(emptyCode);
+
+    const multipleLocations = reportsHtml.split('<h3>3.3 Товари у більше ніж одній комірці</h3>')[1].split('<h2>4.')[0];
+    expect(multipleLocations).not.toContain(stockedCode);
+    const summary = reportsHtml.split('<h2>Денормалізація: матеріалізоване представлення mv_product_stock_summary</h2>')[1].split('</section>')[0];
+    expect(summary).toContain(`<td>${stockedCode}</td><td>${stockedCode}</td><td>5</td><td>1</td>`);
+    expect(summary).not.toContain(emptyCode);
+  });
+
+  test('звіт постачальників понад 30000 враховує лише отримані накладні', async () => {
+    const unreceivedSupplier = await seedSupplier('thresholdunreceived');
+    const receivedSupplier = await seedSupplier('thresholdreceived');
+    await db('supply_order').insert([
+      { order_number: `HTTP-TH-D-${stamp}`, supplier_id: unreceivedSupplier, status: 'draft', total_cost: 20000 },
+      { order_number: `HTTP-TH-C-${stamp}`, supplier_id: unreceivedSupplier, status: 'cancelled', total_cost: 20000 },
+      { order_number: `HTTP-TH-R-${stamp}`, supplier_id: receivedSupplier, status: 'received', total_cost: 31000 },
+    ]);
+
+    const html = await (await get('/reports')).text();
+    const supplierRows = html.split('<h3>3.2 Постачальники із сумою накладних > 30000</h3>')[1].split('<h3>3.3')[0];
+    expect(supplierRows).toContain(`HTTP-X-thresholdreceived-${stamp}`);
+    expect(supplierRows).not.toContain(`HTTP-X-thresholdunreceived-${stamp}`);
   });
 
   test('оптимістичне блокування: застаріла version -> 409', async () => {
@@ -254,11 +303,13 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     const mid = await seedProduct('rnkb');
     const tie = await seedProduct('rnkc');
     const hidden = await seedProduct('rnkd');
+    const empty = await seedProduct('rnke');
     await db('inventory_stock').insert([
       { product_id: top, location_id: location, quantity: 50 },
       { product_id: mid, location_id: location, quantity: 20 },
       { product_id: tie, location_id: location, quantity: 20 },
       { product_id: hidden, location_id: location, quantity: 999 },
+      { product_id: empty, location_id: location, quantity: 0 },
     ]);
     await db('product').where({ product_id: hidden }).update({ deleted_at: db.fn.now() });
     const rows = await getProductStockRanking(db);
@@ -269,6 +320,7 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(row('rnka').rnk).toBeLessThan(row('rnkb').rnk);
     expect(row('rnkb').rnk).toBe(row('rnkc').rnk);
     expect(row('rnkd')).toBeUndefined();
+    expect(row('rnke')).toBeUndefined();
   });
 
   test('POST /orders/:id/items/:productId/delete: видалення останньої позиції -> total_cost 0', async () => {

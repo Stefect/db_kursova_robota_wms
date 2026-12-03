@@ -7,18 +7,17 @@
 SQL-запит:
 ```sql
 SELECT p.sku_code, p.name,
-       COALESCE(SUM(st.quantity), 0)::int AS total_qty
+       SUM(st.quantity)::int AS total_qty
 FROM product p
-LEFT JOIN inventory_stock st ON st.product_id = p.product_id
+JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
 WHERE p.deleted_at IS NULL
 GROUP BY p.product_id, p.sku_code, p.name
 ORDER BY total_qty DESC;
 ```
 
 Пояснення:
-- LEFT JOIN, щоб показати товари без залишків.
-- Групування за товаром, сума кількостей по всіх комірках.
-- COALESCE для нульових значень.
+- JOIN враховує лише комірки з додатним залишком.
+- Групування за товаром, сума кількостей по комірках із наявним товаром.
 - WHERE p.deleted_at IS NULL виключає деактивовані (soft delete) товари.
 
 Приклад виводу:
@@ -95,21 +94,21 @@ ORDER BY total_value DESC;
 SQL-запит:
 ```sql
 SELECT p.sku_code, p.name,
-       COALESCE(SUM(st.quantity), 0)::int AS total_qty,
-       ROUND(100.0 * COALESCE(SUM(st.quantity), 0)
-             / NULLIF((SELECT COALESCE(SUM(st2.quantity), 0)
+       SUM(st.quantity)::int AS total_qty,
+       ROUND(100.0 * SUM(st.quantity)
+             / NULLIF((SELECT SUM(st2.quantity)
                        FROM inventory_stock st2
                        JOIN product p2 ON p2.product_id = st2.product_id
-                       WHERE p2.deleted_at IS NULL), 0), 2) AS share_pct
+                       WHERE p2.deleted_at IS NULL AND st2.quantity > 0), 0), 2) AS share_pct
 FROM product p
-LEFT JOIN inventory_stock st ON st.product_id = p.product_id
+JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
 WHERE p.deleted_at IS NULL
 GROUP BY p.product_id, p.sku_code, p.name
 ORDER BY share_pct DESC NULLS LAST;
 ```
 
 Пояснення:
-- Підзапит обчислює загальний залишок лише по активних товарах (знаменник теж без деактивованих).
+- Враховуються лише додатні залишки активних товарів (і в чисельнику, і в знаменнику).
 - NULLIF захищає від ділення на нуль.
 - Результат — відсоток частки кожного товару.
 
@@ -136,7 +135,7 @@ FROM (
          COUNT(st.location_id)::int AS locs_cnt,
          ROUND(AVG(st.quantity)::numeric, 2) AS avg_qty
   FROM product p
-  JOIN inventory_stock st ON st.product_id = p.product_id
+  JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
   WHERE p.deleted_at IS NULL
   GROUP BY p.product_id, p.sku_code, p.name
 ) x
@@ -145,7 +144,7 @@ ORDER BY locs_cnt DESC, sku_code;
 ```
 
 Пояснення:
-- Підзапит (derived table) агрегує за товаром.
+- Підзапит (derived table) агрегує за товаром, не враховуючи порожні комірки.
 - Зовнішній запит фільтрує товари з більш ніж однією коміркою.
 - Деактивовані товари виключено у вкладеному запиті (WHERE p.deleted_at IS NULL).
 - Використовується для аналізу розподілу запасів.
@@ -167,10 +166,10 @@ ORDER BY locs_cnt DESC, sku_code;
 SQL-запит:
 ```sql
 SELECT p.sku_code, p.name,
-       COALESCE(SUM(st.quantity), 0)::int AS total_qty,
-       DENSE_RANK() OVER (ORDER BY COALESCE(SUM(st.quantity), 0) DESC)::int AS rnk
+       SUM(st.quantity)::int AS total_qty,
+       DENSE_RANK() OVER (ORDER BY SUM(st.quantity) DESC)::int AS rnk
 FROM product p
-LEFT JOIN inventory_stock st ON st.product_id = p.product_id
+JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
 WHERE p.deleted_at IS NULL
 GROUP BY p.product_id, p.sku_code, p.name
 ORDER BY rnk, p.sku_code;
@@ -179,6 +178,7 @@ ORDER BY rnk, p.sku_code;
 Пояснення:
 - Віконна функція DENSE_RANK присвоює ранг без пропусків.
 - Агрегація виконується в GROUP BY, ранжування — поверх результату.
+- До рейтингу потрапляють лише товари з додатним залишком.
 - Деактивовані товари відфільтровано до групування, тому ранги рахуються лише по активних.
 
 Приклад виводу:
@@ -237,7 +237,7 @@ SQL-запит:
 ```sql
 SELECT p.sku_code, p.name
 FROM product p
-JOIN inventory_stock st ON st.product_id = p.product_id
+JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
 UNION
 SELECT p.sku_code, p.name
 FROM product p

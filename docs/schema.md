@@ -126,7 +126,7 @@ PK: складений `(product_id, location_id)`.
 Індекси: `idx_inventory_movement_product_date`, `idx_inventory_movement_from`.
 
 ### Матеріалізоване представлення: `mv_product_stock_summary`
-Призначення: денормалізоване зведення залишків по товарах для звітів.
+Призначення: денормалізоване зведення по товарах із додатним залишком; записи з нульовою кількістю не враховуються.
 
 Стовпці: `product_id`, `sku_code`, `name`, `total_qty`, `locations_cnt`.  
 Індекси: `idx_mv_product_stock_summary_pk` (UNIQUE), `idx_mv_product_stock_summary_qty`.  
