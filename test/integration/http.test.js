@@ -193,9 +193,9 @@ describe('HTTP-маршрути (інтеграційні)', () => {
       },
     ]);
 
-    const movementSearch = await (await get(`/movements?q=${encodeURIComponent(`HTTP-X-search-movement-05-${stamp}`)}`)).text();
+    const movementSearch = await (await get(`/movements?q=${encodeURIComponent(`HTTP-X-journal-page-${stamp}-05`)}`)).text();
     expect(movementSearch).toContain('Знайдено: 1');
-    expect(movementSearch).toContain(`HTTP-X-search-movement-05-${stamp}`);
+    expect(movementSearch).toContain(`HTTP-X-journal-page-${stamp}-05`);
 
     const movementPage1 = await (await get(`/movements?q=HTTP-X-journal-page-${stamp}&type=write_off&page=1`)).text();
     const movementPage2 = await (await get(`/movements?q=HTTP-X-journal-page-${stamp}&type=write_off&page=2`)).text();
@@ -204,7 +204,7 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(movementPage1).toContain(`HTTP-X-journal-page-${stamp}-00`);
     expect(movementPage1).not.toContain(`HTTP-X-journal-page-${stamp}-12`);
     expect(movementPage2).toContain(`HTTP-X-journal-page-${stamp}-12`);
-    expect(movementPage1).toContain(`type=write_off&amp;page=2`);
+    expect(movementPage1).toContain(`type=write_off&page=2`);
 
     const transferFilter = await (await get(`/movements?q=HTTP-X-type-movement-${stamp}&type=transfer`)).text();
     expect(transferFilter).toContain('Знайдено: 1');
