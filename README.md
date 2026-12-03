@@ -115,3 +115,31 @@ curl -X POST http://localhost:3000/orders/with-items \
 
 Відповідь `201` містить створену накладну разом з масивом `items`.
 Помилки: `400` (некоректні дані, неіснуючий або деактивований запис), `409` (дубль номера чи позиції).
+
+### Переміщення та списання (JSON API)
+
+```bash
+curl -X POST http://localhost:3000/movements \
+  -H "Content-Type: application/json" \
+  -d '{"movement_type":"transfer","product_id":1,"from_location_id":1,"to_location_id":3,"quantity":5,"reason":"Поповнення","created_by":"Петренко А."}'
+```
+
+Відповідь `201`:
+
+```json
+{
+  "movement_id": 6,
+  "movement_type": "transfer",
+  "quantity": 5,
+  "reason": "Поповнення",
+  "movement_date": "2026-12-03T10:00:00.000Z",
+  "created_by": "Петренко А.",
+  "product": { "id": 1, "sku_code": "SKU-UTP-5E", "name": "Кабель вита пара UTP Cat5e" },
+  "from_location": { "id": 1, "location_code": "LOC-A-1", "stock_after": 5 },
+  "to_location": { "id": 3, "location_code": "LOC-B-1", "stock_after": 25 }
+}
+```
+
+Для списання (`write_off`) поле `to_location_id` не передається, а `to_location` у відповіді має значення `null`.
+Залишки `stock_after` показують стан комірки після операції. Деактивований товар можна переміщувати і списувати.
+Помилки: `400` з полем `error` (неіснуючий товар або комірка, недостатній залишок, перевищення місткості).
