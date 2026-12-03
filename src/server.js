@@ -81,6 +81,7 @@ const lists = {
   },
   orders: {
     title: 'Накладні постачання',
+    action: { href: '/orders/new', label: 'Нова накладна' },
     viewBase: '/orders',
     viewKey: 'order_id',
     searchColumn: 'order_number',

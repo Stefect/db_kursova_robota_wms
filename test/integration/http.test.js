@@ -113,6 +113,11 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(html).toContain(`HTTP-P-${stamp}`);
   });
 
+  test('сторінка накладних містить кнопку створення накладної', async () => {
+    const html = await (await get('/orders')).text();
+    expect(html).toContain('href="/orders/new">Нова накладна</a>');
+  });
+
   test('оптимістичне блокування: застаріла version -> 409', async () => {
     const { supplier_id } = await sid();
     const body = { ...supplierData(`HTTP-S-${stamp}`), version: '1' };
