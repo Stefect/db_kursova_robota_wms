@@ -29,14 +29,25 @@ describe('movementValidator', () => {
   test.each([
     ['movement_type', 'unknown'],
     ['product_id', 0],
+    ['product_id', 1e20],
     ['from_location_id', null],
     ['quantity', 0],
+    ['quantity', 2147483648],
+    ['quantity', true],
     ['created_by', '   '],
     ['reason', 'r'.repeat(256)],
     ['created_by', 'u'.repeat(101)],
   ])('rejects invalid %s', (field, value) => {
     expect(validationError(() => validateMovement({ ...validMovement, [field]: value })))
       .toMatchObject({ status: 400 });
+  });
+
+  test('rejects an oversized transfer destination ID', () => {
+    expect(validationError(() => validateMovement({
+      ...validMovement,
+      movement_type: 'transfer',
+      to_location_id: 1e20,
+    }))).toMatchObject({ status: 400 });
   });
 
   test('requires a destination for transfers', () => {

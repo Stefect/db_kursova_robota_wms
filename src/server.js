@@ -159,7 +159,11 @@ app.get('/', async (req, res, next) => {
 app.get('/:name(products|suppliers|locations|orders|stock|movements)', async (req, res, next) => {
   try {
     const cfg = lists[req.params.name];
-    const q = (req.query.q || '').trim();
+    const rawQ = req.query.q;
+    if (rawQ !== undefined && typeof rawQ !== 'string') {
+      return res.status(400).send('Параметр пошуку має містити одне значення.');
+    }
+    const q = (rawQ || '').trim();
     const movementType = req.query.type || '';
     if (cfg.typeFilter && movementType && !cfg.typeFilter.some((option) => option.value === movementType)) {
       return res.status(400).send('Некоректний тип руху.');
@@ -559,7 +563,7 @@ app.get('/reports', async (req, res, next) => {
       run(`SELECT ROUND(AVG(min_stock_level)::numeric,2) AS avg FROM product WHERE deleted_at IS NULL`),
       run(`SELECT MIN(max_capacity)::int AS mn, MAX(max_capacity)::int AS mx, ROUND(AVG(max_capacity)::numeric,2) AS avg FROM warehouse_location`),
       run(`SELECT status, COUNT(*)::int AS cnt, COALESCE(SUM(total_cost),0)::numeric AS total_cost FROM supply_order GROUP BY status ORDER BY status`),
-      run(`SELECT p.sku_code, p.name, SUM(st.quantity)::int AS total_qty FROM product p JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0 WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY total_qty DESC`),
+      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0 WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY total_qty DESC, p.sku_code`),
       run(`SELECT zone, COUNT(*)::int AS locations_cnt, SUM(max_capacity)::int AS total_cap FROM warehouse_location GROUP BY zone ORDER BY zone`),
       run(`SELECT movement_type, created_by, COUNT(*)::int AS cnt, COALESCE(SUM(quantity),0)::int AS total_qty FROM inventory_movement GROUP BY movement_type, created_by ORDER BY movement_type, created_by`),
       run(`SELECT p.sku_code, p.name, COUNT(si.order_id)::int AS supplies_cnt, COALESCE(ROUND(AVG(si.unit_price)::numeric,2),0) AS avg_price, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM product p LEFT JOIN (supply_item si JOIN supply_order o ON o.order_id = si.order_id AND o.status = 'received') ON si.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY p.sku_code`),
@@ -571,7 +575,7 @@ app.get('/reports', async (req, res, next) => {
       run(`SELECT l.location_code, si.order_id, si.quantity FROM warehouse_location l RIGHT JOIN supply_item si ON si.location_id = l.location_id ORDER BY l.location_code NULLS LAST, si.order_id`),
       run(`SELECT p.sku_code, COALESCE(s.total_qty,0)::int AS stock_qty, COALESCE(m.moves_cnt,0)::int AS moves_cnt FROM product p LEFT JOIN (SELECT product_id, SUM(quantity) AS total_qty FROM inventory_stock GROUP BY product_id) s ON s.product_id = p.product_id LEFT JOIN (SELECT product_id, COUNT(*) AS moves_cnt FROM inventory_movement GROUP BY product_id) m ON m.product_id = p.product_id WHERE p.deleted_at IS NULL ORDER BY p.sku_code`),
       run(`SELECT p.sku_code, l.location_code FROM product p CROSS JOIN warehouse_location l WHERE p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM inventory_stock st WHERE st.product_id = p.product_id AND st.location_id = l.location_id AND st.quantity > 0) ORDER BY p.sku_code, l.location_code`),
-      run(`SELECT p.sku_code, p.name, SUM(st.quantity)::int AS total_qty, ROUND(100.0 * SUM(st.quantity) / NULLIF((SELECT SUM(st2.quantity) FROM inventory_stock st2 JOIN product p2 ON p2.product_id = st2.product_id WHERE p2.deleted_at IS NULL AND st2.quantity > 0),0), 2) AS share_pct FROM product p JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0 WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY share_pct DESC NULLS LAST`),
+      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty, ROUND(100.0 * COALESCE(SUM(st.quantity),0) / NULLIF((SELECT SUM(st2.quantity) FROM inventory_stock st2 JOIN product p2 ON p2.product_id = st2.product_id WHERE p2.deleted_at IS NULL AND st2.quantity > 0),0), 2) AS share_pct FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0 WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY share_pct DESC NULLS LAST, p.sku_code`),
       run(`SELECT DISTINCT p.sku_code, p.name FROM product p WHERE p.product_id IN (SELECT si.product_id FROM supply_item si JOIN supply_order o ON o.order_id = si.order_id WHERE o.status = 'cancelled') ORDER BY p.sku_code`),
       run(`SELECT p.sku_code, p.name FROM product p WHERE p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.product_id = p.product_id) ORDER BY p.sku_code`),
       run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0 WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name HAVING COALESCE(SUM(st.quantity),0) < (SELECT AVG(t) FROM (SELECT SUM(st2.quantity) AS t FROM inventory_stock st2 JOIN product p2 ON p2.product_id = st2.product_id WHERE p2.deleted_at IS NULL AND st2.quantity > 0 GROUP BY st2.product_id) x) ORDER BY total_qty`),
