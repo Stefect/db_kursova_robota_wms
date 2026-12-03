@@ -166,7 +166,7 @@ describe('HTTP-маршрути (інтеграційні)', () => {
       product_id: movementProduct,
       from_location_id: fromLocation,
       quantity: 1,
-      reason: `HTTP-X-search-movement-${String(i).padStart(2, '0')}-${stamp}`,
+      reason: `HTTP-X-journal-page-${stamp}-${String(i).padStart(2, '0')}`,
       created_by: 'test',
       movement_date: new Date(Date.now() - i * 60 * 1000),
     }));
@@ -197,13 +197,13 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(movementSearch).toContain('Знайдено: 1');
     expect(movementSearch).toContain(`HTTP-X-search-movement-05-${stamp}`);
 
-    const movementPage1 = await (await get(`/movements?q=HTTP-X-search-movement-${stamp}&type=write_off&page=1`)).text();
-    const movementPage2 = await (await get(`/movements?q=HTTP-X-search-movement-${stamp}&type=write_off&page=2`)).text();
+    const movementPage1 = await (await get(`/movements?q=HTTP-X-journal-page-${stamp}&type=write_off&page=1`)).text();
+    const movementPage2 = await (await get(`/movements?q=HTTP-X-journal-page-${stamp}&type=write_off&page=2`)).text();
     expect(rowCount(movementPage1)).toBe(12);
     expect(rowCount(movementPage2)).toBe(1);
-    expect(movementPage1).toContain(`HTTP-X-search-movement-00-${stamp}`);
-    expect(movementPage1).not.toContain(`HTTP-X-search-movement-12-${stamp}`);
-    expect(movementPage2).toContain(`HTTP-X-search-movement-12-${stamp}`);
+    expect(movementPage1).toContain(`HTTP-X-journal-page-${stamp}-00`);
+    expect(movementPage1).not.toContain(`HTTP-X-journal-page-${stamp}-12`);
+    expect(movementPage2).toContain(`HTTP-X-journal-page-${stamp}-12`);
     expect(movementPage1).toContain(`type=write_off&amp;page=2`);
 
     const transferFilter = await (await get(`/movements?q=HTTP-X-type-movement-${stamp}&type=transfer`)).text();
