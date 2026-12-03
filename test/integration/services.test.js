@@ -1,6 +1,7 @@
 const { db } = require('../../src/db');
 const orderService = require('../../src/services/orderService');
 const movementService = require('../../src/services/movementService');
+const locationService = require('../../src/services/locationService');
 
 async function makeSupplier(suffix) {
   const [s] = await db('supplier').insert({
@@ -53,6 +54,43 @@ describe('Сервіси (інтеграційні)', () => {
   afterEach(async () => { await cleanup(ids); });
 
   afterAll(async () => { await db.destroy(); });
+
+  test('updateLocation: некоректні дані -> 400', async () => {
+    const lid = await makeLocation('update-invalid');
+    ids.locationIds.push(lid);
+    await expect(locationService.updateLocation(lid, {
+      location_code: '',
+      zone: 'Zone',
+      shelf_number: 'Shelf',
+      max_capacity: 10,
+    })).rejects.toMatchObject({ status: 400 });
+  });
+
+  test('updateLocation: неіснуюча комірка -> 404', async () => {
+    const lid = await makeLocation('update-missing');
+    ids.locationIds.push(lid);
+    await db('warehouse_location').where({ location_id: lid }).del();
+    await expect(locationService.updateLocation(lid, {
+      location_code: 'MISSING',
+      zone: 'Zone',
+      shelf_number: 'Shelf',
+      max_capacity: 10,
+    })).rejects.toMatchObject({ status: 404 });
+  });
+
+  test('updateLocation: місткість нижча за залишок -> 409', async () => {
+    const pid = await makeProduct('update-capacity');
+    const lid = await makeLocation('update-capacity', 10);
+    ids.productIds.push(pid);
+    ids.locationIds.push(lid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 10 });
+    await expect(locationService.updateLocation(lid, {
+      location_code: 'SVC-LOC-update-capacity',
+      zone: 'SvcZone update-capacity',
+      shelf_number: 'SvcShelf update-capacity',
+      max_capacity: 9,
+    })).rejects.toMatchObject({ status: 409 });
+  });
 
   test('receiveOrder: оприбутковує накладну і оновлює залишки', async () => {
     const sid = await makeSupplier('recv');

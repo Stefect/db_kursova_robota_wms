@@ -132,6 +132,54 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(html).toContain(`HTTP-P-${stamp}`);
   });
 
+  test('пошук і пагінація працюють для залишків та журналу рухів', async () => {
+    const stockRows = [];
+    for (let i = 0; i < 13; i += 1) {
+      const suffix = `search-stock-${String(i).padStart(2, '0')}`;
+      const product = await seedProduct(suffix);
+      const location = await seedLocation(suffix);
+      stockRows.push({ product_id: product, location_id: location, quantity: i + 1 });
+    }
+    await db('inventory_stock').insert(stockRows);
+
+    const stockSearch = await (await get(`/stock?q=${encodeURIComponent(`HTTP-X-search-stock-05-${stamp}`)}`)).text();
+    expect(stockSearch).toContain('Знайдено: 1');
+    expect(stockSearch).toContain(`HTTP-X-search-stock-05-${stamp}`);
+
+    const stockPage1 = await (await get(`/stock?q=HTTP-X-search-stock-${stamp}&page=1`)).text();
+    const stockPage2 = await (await get(`/stock?q=HTTP-X-search-stock-${stamp}&page=2`)).text();
+    const rowCount = (html) => (html.split('<tbody>')[1].split('</tbody>')[0].match(/<tr>/g) || []).length;
+    expect(rowCount(stockPage1)).toBe(12);
+    expect(rowCount(stockPage2)).toBe(1);
+    expect(stockPage1).toContain(`HTTP-X-search-stock-00-${stamp}`);
+    expect(stockPage1).not.toContain(`HTTP-X-search-stock-12-${stamp}`);
+    expect(stockPage2).toContain(`HTTP-X-search-stock-12-${stamp}`);
+
+    const movementProduct = await seedProduct('search-movement');
+    const fromLocation = await seedLocation('search-movement');
+    const movementRows = Array.from({ length: 13 }, (_, i) => ({
+      movement_type: 'write_off',
+      product_id: movementProduct,
+      from_location_id: fromLocation,
+      quantity: 1,
+      reason: `HTTP-X-search-movement-${String(i).padStart(2, '0')}-${stamp}`,
+      created_by: 'test',
+    }));
+    await db('inventory_movement').insert(movementRows);
+
+    const movementSearch = await (await get(`/movements?q=${encodeURIComponent(`HTTP-X-search-movement-05-${stamp}`)}`)).text();
+    expect(movementSearch).toContain('Знайдено: 1');
+    expect(movementSearch).toContain(`HTTP-X-search-movement-05-${stamp}`);
+
+    const movementPage1 = await (await get(`/movements?q=HTTP-X-search-movement-${stamp}&page=1`)).text();
+    const movementPage2 = await (await get(`/movements?q=HTTP-X-search-movement-${stamp}&page=2`)).text();
+    expect(rowCount(movementPage1)).toBe(12);
+    expect(rowCount(movementPage2)).toBe(1);
+    expect(movementPage1).toContain(`HTTP-X-search-movement-00-${stamp}`);
+    expect(movementPage1).not.toContain(`HTTP-X-search-movement-12-${stamp}`);
+    expect(movementPage2).toContain(`HTTP-X-search-movement-12-${stamp}`);
+  });
+
   test('сторінка накладних містить кнопку створення накладної', async () => {
     const html = await (await get('/orders')).text();
     expect(html).toContain('href="/orders/new">Нова накладна</a>');
