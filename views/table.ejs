@@ -22,8 +22,18 @@
   <% } %>
   <form method="get" class="search-form" style="margin: 12px 0; display:flex; gap:8px; align-items:center;">
     <input type="text" name="q" value="<%= q || '' %>" placeholder="Пошук..." style="padding:8px; border:1px solid var(--border); border-radius:8px; flex:1; max-width:320px;">
+    <% if (locals.typeFilter) { %>
+      <label>Тип
+        <select name="type">
+          <option value="">Усі типи</option>
+          <% typeFilter.forEach(option => { %>
+            <option value="<%= option.value %>" <%= movementType === option.value ? 'selected' : '' %>><%= option.label %></option>
+          <% }) %>
+        </select>
+      </label>
+    <% } %>
     <button type="submit">Пошук</button>
-    <% if (q) { %><a class="btn" href="?">Скинути</a><% } %>
+    <% if (q || movementType) { %><a class="btn" href="?">Скинути</a><% } %>
     <span style="color:var(--muted); font-size:13px;">Знайдено: <%= total || rows.length %></span>
   </form>
   <table>
@@ -68,7 +78,7 @@
         <% if (p === page) { %>
           <span class="btn" style="opacity:.6; cursor:default;"><%= p %></span>
         <% } else { %>
-          <a class="btn" href="?q=<%= encodeURIComponent(q || '') %>&page=<%= p %>"><%= p %></a>
+          <a class="btn" href="?q=<%= encodeURIComponent(q || '') %>&type=<%= encodeURIComponent(movementType || '') %>&page=<%= p %>"><%= p %></a>
         <% } %>
       <% } %>
     </div>

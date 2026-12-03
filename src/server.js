@@ -120,7 +120,11 @@ const lists = {
   movements: {
     title: 'Журнал переміщень і списань',
     searchColumn: 'sku_code',
-    fetch: (q = '') => getMovementList(db, q),
+    typeFilter: [
+      { value: 'transfer', label: 'Переміщення' },
+      { value: 'write_off', label: 'Списання' },
+    ],
+    fetch: (q = '', movementType = '') => getMovementList(db, q, movementType),
     columns: [
       { key: 'movement_id', label: 'ID' },
       { key: 'movement_type', label: 'Тип' },
@@ -156,12 +160,16 @@ app.get('/:name(products|suppliers|locations|orders|stock|movements)', async (re
   try {
     const cfg = lists[req.params.name];
     const q = (req.query.q || '').trim();
+    const movementType = req.query.type || '';
+    if (cfg.typeFilter && movementType && !cfg.typeFilter.some((option) => option.value === movementType)) {
+      return res.status(400).send('Некоректний тип руху.');
+    }
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const pageSize = 12;
-    const base = cfg.fetch(q);
+    const base = cfg.fetch(q, movementType);
     const total = Number((await base.clone().clearSelect().clearOrder().count('* as count').first()).count);
     const rows = await base.limit(pageSize).offset((page - 1) * pageSize);
-    res.render('table', { action: cfg.action || null, ...cfg, rows, q, page, pageSize, total });
+    res.render('table', { action: cfg.action || null, ...cfg, rows, q, movementType, page, pageSize, total });
   } catch (err) { next(err); }
 });
 
