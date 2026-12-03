@@ -7,8 +7,11 @@ const movementService = require('./services/movementService');
 const locationService = require('./services/locationService');
 const { getSupplierRanking } = require('./queries/supplierRanking');
 const { getProductStockRanking } = require('./queries/productStockRanking');
+const { validateProduct } = require('./validators/productValidator');
+const { validateLocation } = require('./validators/locationValidator');
 
 const app = express();
+const isValidDatabaseId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
 app.set('view engine', 'ejs');
 app.set('views', path.join(__dirname, '..', 'views'));
 app.use(express.urlencoded({ extended: false }));
@@ -184,21 +187,14 @@ app.get('/products/new', (req, res) => {
 });
 
 app.post('/products', async (req, res, next) => {
-  const { sku_code, name, description, unit, min_stock_level } = req.body;
   try {
-    await db('product').insert({
-      sku_code: sku_code.trim(),
-      name: name.trim(),
-      description: description || null,
-      unit,
-      min_stock_level: Number(min_stock_level) || 0,
-    });
+    await db('product').insert(validateProduct(req.body));
     res.redirect('/products');
   } catch (err) {
-    const messages = { '23505': 'Товар з таким артикулом уже існує', '23514': 'Мінімальний залишок не може бути від’ємним' };
-    const error = messages[err.code];
+    const messages = { '23505': 'Товар з таким артикулом уже існує', '23514': 'Мінімальний залишок має бути >= 0' };
+    const error = err.status ? err.message : messages[err.code];
     if (!error) return next(err);
-    res.status(400).render('product_form', { error, values: req.body });
+    res.status(err.status || 400).render('product_form', { error, values: req.body || {} });
   }
 });
 
@@ -285,24 +281,19 @@ app.get('/locations/new', (req, res) => {
 });
 
 app.post('/locations', async (req, res, next) => {
-  const { location_code, zone, shelf_number, max_capacity } = req.body;
   try {
-    await db('warehouse_location').insert({
-      location_code: location_code.trim(),
-      zone: zone.trim(),
-      shelf_number: shelf_number.trim(),
-      max_capacity: Number(max_capacity),
-    });
+    await db('warehouse_location').insert(validateLocation(req.body));
     res.redirect('/locations');
   } catch (err) {
     const messages = { '23505': 'Комірка з таким кодом або (зона, стелаж) вже існує', '23514': 'Місткість має бути > 0' };
-    const error = messages[err.code];
+    const error = err.status ? err.message : messages[err.code];
     if (!error) return next(err);
-    res.status(400).render('location_form', { error, values: req.body });
+    res.status(err.status || 400).render('location_form', { error, values: req.body || {} });
   }
 });
 
 app.get('/locations/:id/edit', async (req, res, next) => {
+  if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено');
   try {
     const row = await db('warehouse_location').where({ location_id: req.params.id }).first();
     if (!row) return res.status(404).send('Не знайдено');
@@ -332,21 +323,18 @@ app.post('/locations/:id/delete', async (req, res, next) => {
 
 // Редагування / видалення товарів
 app.post('/products/:id', async (req, res, next) => {
-  const { sku_code, name, description, unit, min_stock_level } = req.body;
+  if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено');
   try {
-    await db('product').where({ product_id: req.params.id }).update({
-      sku_code: sku_code.trim(),
-      name: name.trim(),
-      description: description || null,
-      unit,
-      min_stock_level: Number(min_stock_level) || 0,
-    });
+    const existing = await db('product').where({ product_id: req.params.id }).first('product_id');
+    if (!existing) return res.status(404).send('Не знайдено');
+    const affected = await db('product').where({ product_id: req.params.id }).update(validateProduct(req.body));
+    if (affected === 0) return res.status(404).send('Не знайдено');
     res.redirect('/products');
   } catch (err) {
     const messages = { '23505': 'Товар з таким артикулом вже існує', '23514': 'Мінімальний залишок має бути >= 0' };
-    const error = messages[err.code];
+    const error = err.status ? err.message : messages[err.code];
     if (!error) return next(err);
-    res.status(400).render('product_form', { error, values: { ...req.body, product_id: req.params.id } });
+    res.status(err.status || 400).render('product_form', { error, values: { ...(req.body || {}), product_id: req.params.id } });
   }
 });
 
@@ -371,6 +359,7 @@ app.post('/products/:id/soft-delete', async (req, res, next) => {
 });
 
 app.get('/products/:id/edit', async (req, res, next) => {
+  if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено');
   try {
     const row = await db('product').where({ product_id: req.params.id }).first();
     if (!row) return res.status(404).send('Не знайдено');
@@ -542,9 +531,10 @@ app.get('/movements/new', async (req, res, next) => {
 });
 
 app.post('/movements', async (req, res, next) => {
-  const { movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by } = req.body;
   const isJson = req.is('application/json');
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
   try {
+    const { movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by } = body;
     const movement = await movementService.createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });
     if (isJson) return res.status(201).json(movement);
     res.redirect('/movements');
