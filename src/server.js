@@ -6,6 +6,7 @@ const orderService = require('./services/orderService');
 const movementService = require('./services/movementService');
 const locationService = require('./services/locationService');
 const { getSupplierRanking } = require('./queries/supplierRanking');
+const { getProductStockRanking } = require('./queries/productStockRanking');
 
 const app = express();
 app.set('view engine', 'ejs');
@@ -148,7 +149,7 @@ const lists = {
 app.get('/', async (req, res, next) => {
   try {
     const [p, s, o, m] = await Promise.all([
-      db('product').count('* as cnt').first(),
+      db('product').count('* as cnt').whereNull('deleted_at').first(),
       db('inventory_stock').sum('quantity as total').first(),
       db('supply_order').count('* as cnt').first(),
       db('inventory_movement').count('* as cnt').first(),
@@ -386,17 +387,22 @@ app.get('/orders/new', async (req, res, next) => {
 app.post('/orders', async (req, res, next) => {
   const { order_number, supplier_id, supply_date } = req.body;
   try {
-    await db('supply_order').insert({
-      order_number: order_number.trim(),
-      supplier_id: Number(supplier_id),
-      supply_date: supply_date ? new Date(supply_date) : new Date(),
-      total_cost: 0,
-      status: 'draft',
+    await db.transaction(async (trx) => {
+      const supplier = await trx('supplier').where({ supplier_id: Number(supplier_id) }).whereNull('deleted_at').forShare().first();
+      if (!supplier) throw Object.assign(new Error('Постачальник не існує або деактивований.'), { status: 400 });
+      await trx('supply_order').insert({
+        order_number: order_number.trim(),
+        supplier_id: supplier.supplier_id,
+        supply_date: supply_date ? new Date(supply_date) : new Date(),
+        total_cost: 0,
+        status: 'draft',
+      });
     });
     res.redirect('/orders');
   } catch (err) {
     const suppliers = await db('supplier').select('supplier_id', 'company_name').whereNull('deleted_at').orderBy('company_name');
-    const error = err.code === '23505' ? 'Накладна з таким номером вже існує' : err.message;
+    const error = err.code === '23505' ? 'Накладна з таким номером вже існує' : err.status ? err.message : 'Не вдалося створити накладну.';
+    if (!err.status && err.code !== '23505') console.error(err);
     res.status(400).render('order_form', { error, values: req.body, suppliers });
   }
 });
@@ -487,7 +493,7 @@ app.post('/orders/:id/items/:productId/delete', async (req, res, next) => {
     if (o.status !== 'draft') { await trx.rollback(); return res.status(400).send('Видаляти позиції можна лише з чернетки. <a href="/orders">Назад</a>'); }
     await trx('supply_item').where({ order_id: req.params.id, product_id: req.params.productId }).del();
     await trx('supply_order').where({ order_id: req.params.id }).update({
-      total_cost: trx('supply_item').where('order_id', req.params.id).sum(db.raw('quantity * unit_price')),
+      total_cost: trx.raw('COALESCE(?, 0)', [trx('supply_item').where('order_id', req.params.id).sum(db.raw('quantity * unit_price'))]),
     });
     await trx.commit();
     res.redirect('/orders/' + req.params.id);
@@ -535,13 +541,20 @@ app.get('/movements/new', async (req, res, next) => {
 
 app.post('/movements', async (req, res, next) => {
   const { movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by } = req.body;
+  const isJson = req.is('application/json');
   try {
-    await movementService.createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });
+    const movement = await movementService.createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });
+    if (isJson) return res.status(201).json(movement);
     res.redirect('/movements');
   } catch (err) {
+    if (isJson) {
+      if (!err.status) return next(err);
+      return res.status(err.status).json({ error: err.message });
+    }
     const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
-    const error = err.code === '23514' ? 'Перевірте обмеження (різні комірки, наявність отримувача для transfer)' : err.message;
+    const error = err.code === '23514' ? 'Перевірте обмеження (різні комірки, наявність отримувача для transfer)' : err.status ? err.message : 'Не вдалося виконати операцію. Перевірте дані та спробуйте ще раз.';
+    if (!err.status) console.error(err);
     res.status(err.status || 400).render('movement_form', { error, values: req.body, products, locations });
   }
 });
@@ -557,39 +570,39 @@ app.get('/reports', async (req, res, next) => {
       innerOrdersSuppliers, leftSuppliers, rightLocationsItems, fullProductsStockMovements, crossMissingPairs,
       shareByProduct, productsFromCancelled, productsNoMovements, productsBelowAvgStock, productsInMultipleWithAvg,
       receivedBySupplier, valueByLocation, movementsByFromLocation,
-      denseRankByStock, lowStock,
+      lowStock,
     ] = await Promise.all([
-      run(`SELECT COUNT(*)::int AS cnt FROM product`),
+      run(`SELECT COUNT(*)::int AS cnt FROM product WHERE deleted_at IS NULL`),
       run(`SELECT COALESCE(SUM(quantity),0)::int AS total FROM inventory_stock`),
-      run(`SELECT ROUND(AVG(min_stock_level)::numeric,2) AS avg FROM product`),
+      run(`SELECT ROUND(AVG(min_stock_level)::numeric,2) AS avg FROM product WHERE deleted_at IS NULL`),
       run(`SELECT MIN(max_capacity)::int AS mn, MAX(max_capacity)::int AS mx, ROUND(AVG(max_capacity)::numeric,2) AS avg FROM warehouse_location`),
       run(`SELECT status, COUNT(*)::int AS cnt, COALESCE(SUM(total_cost),0)::numeric AS total_cost FROM supply_order GROUP BY status ORDER BY status`),
-      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY total_qty DESC`),
+      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY total_qty DESC`),
       run(`SELECT zone, COUNT(*)::int AS locations_cnt, SUM(max_capacity)::int AS total_cap FROM warehouse_location GROUP BY zone ORDER BY zone`),
       run(`SELECT movement_type, created_by, COUNT(*)::int AS cnt, COALESCE(SUM(quantity),0)::int AS total_qty FROM inventory_movement GROUP BY movement_type, created_by ORDER BY movement_type, created_by`),
-      run(`SELECT p.sku_code, p.name, COUNT(si.order_id)::int AS supplies_cnt, COALESCE(ROUND(AVG(si.unit_price)::numeric,2),0) AS avg_price, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM product p LEFT JOIN (supply_item si JOIN supply_order o ON o.order_id = si.order_id AND o.status = 'received') ON si.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY p.sku_code`),
+      run(`SELECT p.sku_code, p.name, COUNT(si.order_id)::int AS supplies_cnt, COALESCE(ROUND(AVG(si.unit_price)::numeric,2),0) AS avg_price, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM product p LEFT JOIN (supply_item si JOIN supply_order o ON o.order_id = si.order_id AND o.status = 'received') ON si.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY p.sku_code`),
       run(`SELECT l.location_code, l.zone, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM warehouse_location l LEFT JOIN inventory_stock st ON st.location_id = l.location_id GROUP BY l.location_id, l.location_code, l.zone HAVING COALESCE(SUM(st.quantity),0) > 100 ORDER BY total_qty DESC`),
       run(`SELECT s.company_name, COUNT(o.order_id)::int AS orders_cnt, COALESCE(SUM(o.total_cost),0)::numeric AS total_cost FROM supplier s LEFT JOIN supply_order o ON o.supplier_id = s.supplier_id GROUP BY s.supplier_id, s.company_name HAVING COALESCE(SUM(o.total_cost),0) > 30000 ORDER BY total_cost DESC`),
-      run(`SELECT p.sku_code, p.name, COUNT(st.location_id)::int AS locs_cnt FROM product p JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name HAVING COUNT(st.location_id) > 1 ORDER BY locs_cnt DESC, p.sku_code`),
+      run(`SELECT p.sku_code, p.name, COUNT(st.location_id)::int AS locs_cnt FROM product p JOIN inventory_stock st ON st.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name HAVING COUNT(st.location_id) > 1 ORDER BY locs_cnt DESC, p.sku_code`),
       run(`SELECT o.order_number, s.company_name, o.total_cost, o.status FROM supply_order o INNER JOIN supplier s ON s.supplier_id = o.supplier_id ORDER BY o.order_id`),
-      run(`SELECT s.company_name, COUNT(o.order_id)::int AS orders_cnt FROM supplier s LEFT JOIN supply_order o ON o.supplier_id = s.supplier_id GROUP BY s.supplier_id, s.company_name ORDER BY s.company_name`),
+      run(`SELECT s.company_name, COUNT(o.order_id)::int AS orders_cnt FROM supplier s LEFT JOIN supply_order o ON o.supplier_id = s.supplier_id WHERE s.deleted_at IS NULL GROUP BY s.supplier_id, s.company_name ORDER BY s.company_name`),
       run(`SELECT l.location_code, si.order_id, si.quantity FROM warehouse_location l RIGHT JOIN supply_item si ON si.location_id = l.location_id ORDER BY l.location_code NULLS LAST, si.order_id`),
-      run(`SELECT p.sku_code, COALESCE(s.total_qty,0)::int AS stock_qty, COALESCE(m.moves_cnt,0)::int AS moves_cnt FROM product p LEFT JOIN (SELECT product_id, SUM(quantity) AS total_qty FROM inventory_stock GROUP BY product_id) s ON s.product_id = p.product_id LEFT JOIN (SELECT product_id, COUNT(*) AS moves_cnt FROM inventory_movement GROUP BY product_id) m ON m.product_id = p.product_id ORDER BY p.sku_code`),
-      run(`SELECT p.sku_code, l.location_code FROM product p CROSS JOIN warehouse_location l WHERE NOT EXISTS (SELECT 1 FROM inventory_stock st WHERE st.product_id = p.product_id AND st.location_id = l.location_id) ORDER BY p.sku_code, l.location_code`),
-      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty, ROUND(100.0 * COALESCE(SUM(st.quantity),0) / NULLIF((SELECT COALESCE(SUM(quantity),0) FROM inventory_stock),0), 2) AS share_pct FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY share_pct DESC NULLS LAST`),
+      run(`SELECT p.sku_code, COALESCE(s.total_qty,0)::int AS stock_qty, COALESCE(m.moves_cnt,0)::int AS moves_cnt FROM product p LEFT JOIN (SELECT product_id, SUM(quantity) AS total_qty FROM inventory_stock GROUP BY product_id) s ON s.product_id = p.product_id LEFT JOIN (SELECT product_id, COUNT(*) AS moves_cnt FROM inventory_movement GROUP BY product_id) m ON m.product_id = p.product_id WHERE p.deleted_at IS NULL ORDER BY p.sku_code`),
+      run(`SELECT p.sku_code, l.location_code FROM product p CROSS JOIN warehouse_location l WHERE p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM inventory_stock st WHERE st.product_id = p.product_id AND st.location_id = l.location_id) ORDER BY p.sku_code, l.location_code`),
+      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty, ROUND(100.0 * COALESCE(SUM(st.quantity),0) / NULLIF((SELECT COALESCE(SUM(st2.quantity),0) FROM inventory_stock st2 JOIN product p2 ON p2.product_id = st2.product_id WHERE p2.deleted_at IS NULL),0), 2) AS share_pct FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name ORDER BY share_pct DESC NULLS LAST`),
       run(`SELECT DISTINCT p.sku_code, p.name FROM product p WHERE p.product_id IN (SELECT si.product_id FROM supply_item si JOIN supply_order o ON o.order_id = si.order_id WHERE o.status = 'cancelled') ORDER BY p.sku_code`),
-      run(`SELECT p.sku_code, p.name FROM product p WHERE NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.product_id = p.product_id) ORDER BY p.sku_code`),
-      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name HAVING COALESCE(SUM(st.quantity),0) < (SELECT AVG(t) FROM (SELECT COALESCE(SUM(quantity),0) AS t FROM inventory_stock GROUP BY product_id) x) ORDER BY total_qty`),
-      run(`SELECT sku_code, name, locs_cnt, avg_qty FROM (SELECT p.sku_code, p.name, COUNT(st.location_id)::int AS locs_cnt, ROUND(AVG(st.quantity)::numeric,2) AS avg_qty FROM product p JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name) x WHERE locs_cnt > 1 ORDER BY locs_cnt DESC, sku_code`),
+      run(`SELECT p.sku_code, p.name FROM product p WHERE p.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM inventory_movement m WHERE m.product_id = p.product_id) ORDER BY p.sku_code`),
+      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name HAVING COALESCE(SUM(st.quantity),0) < (SELECT AVG(t) FROM (SELECT COALESCE(SUM(st2.quantity),0) AS t FROM inventory_stock st2 JOIN product p2 ON p2.product_id = st2.product_id WHERE p2.deleted_at IS NULL GROUP BY st2.product_id) x) ORDER BY total_qty`),
+      run(`SELECT sku_code, name, locs_cnt, avg_qty FROM (SELECT p.sku_code, p.name, COUNT(st.location_id)::int AS locs_cnt, ROUND(AVG(st.quantity)::numeric,2) AS avg_qty FROM product p JOIN inventory_stock st ON st.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name) x WHERE locs_cnt > 1 ORDER BY locs_cnt DESC, sku_code`),
       run(`SELECT s.company_name, COUNT(DISTINCT o.order_id)::int AS orders_cnt, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM supplier s JOIN supply_order o ON o.supplier_id = s.supplier_id AND o.status = 'received' JOIN supply_item si ON si.order_id = o.order_id GROUP BY s.supplier_id, s.company_name ORDER BY total_value DESC`),
       run(`SELECT l.location_code, l.zone, COALESCE(SUM(si.quantity*si.unit_price),0)::numeric AS total_value FROM warehouse_location l JOIN supply_item si ON si.location_id = l.location_id JOIN supply_order o ON o.order_id = si.order_id AND o.status = 'received' GROUP BY l.location_id, l.location_code, l.zone ORDER BY total_value DESC`),
       run(`SELECT fl.location_code, m.movement_type, COUNT(*)::int AS cnt, COALESCE(SUM(m.quantity),0)::int AS total_qty FROM inventory_movement m JOIN warehouse_location fl ON fl.location_id = m.from_location_id GROUP BY fl.location_id, fl.location_code, m.movement_type ORDER BY fl.location_code, m.movement_type`),
-      run(`SELECT p.sku_code, p.name, COALESCE(SUM(st.quantity),0)::int AS total_qty, DENSE_RANK() OVER (ORDER BY COALESCE(SUM(st.quantity),0) DESC)::int AS rnk FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name ORDER BY rnk, p.sku_code`),
-      run(`SELECT p.sku_code, p.name, p.min_stock_level, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id GROUP BY p.product_id, p.sku_code, p.name, p.min_stock_level HAVING COALESCE(SUM(st.quantity),0) < p.min_stock_level ORDER BY total_qty`),
+      run(`SELECT p.sku_code, p.name, p.min_stock_level, COALESCE(SUM(st.quantity),0)::int AS total_qty FROM product p LEFT JOIN inventory_stock st ON st.product_id = p.product_id WHERE p.deleted_at IS NULL GROUP BY p.product_id, p.sku_code, p.name, p.min_stock_level HAVING COALESCE(SUM(st.quantity),0) < p.min_stock_level ORDER BY total_qty`),
     ]);
     const supplierRanking = await getSupplierRanking(db);
+    const denseRankByStock = await getProductStockRanking(db);
     let mvStockSummary = { rows: [] };
-    try { mvStockSummary = await db.raw('SELECT * FROM mv_product_stock_summary ORDER BY total_qty DESC'); } catch (e) { /* MV may not exist */ }
+    try { mvStockSummary = await db.raw('SELECT mv.* FROM mv_product_stock_summary mv JOIN product p ON p.product_id = mv.product_id WHERE p.deleted_at IS NULL ORDER BY mv.total_qty DESC'); } catch (e) { /* MV may not exist */ }
     res.render('reports', {
       totalProducts: totalProducts.rows[0],
       totalStock: totalStock.rows[0],
@@ -616,7 +629,7 @@ app.get('/reports', async (req, res, next) => {
       receivedBySupplier: receivedBySupplier.rows,
       valueByLocation: valueByLocation.rows,
       movementsByFromLocation: movementsByFromLocation.rows,
-      denseRankByStock: denseRankByStock.rows,
+      denseRankByStock,
       lowStock: lowStock.rows,
       mvStockSummary: mvStockSummary.rows,
       supplierRanking,
@@ -627,7 +640,12 @@ app.get('/reports', async (req, res, next) => {
 // Обробка помилок
 app.use((err, req, res, next) => {
   console.error(err);
-  res.status(500).send(`<h1>Помилка</h1><pre>${err.message}</pre><a href="/">На головну</a>`);
+  if (res.headersSent) return next(err);
+  const clientError = err.status >= 400 && err.status < 500;
+  const status = clientError ? err.status : 500;
+  const message = clientError ? 'Некоректний запит.' : 'Внутрішня помилка сервера.';
+  if (req.is('application/json')) return res.status(status).json({ error: message });
+  res.status(status).send(`<h1>Помилка</h1><pre>${message}</pre><a href="/">На головну</a>`);
 });
 
 const port = process.env.PORT || 3000;

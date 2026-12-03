@@ -210,6 +210,82 @@ describe('Сервіси (інтеграційні)', () => {
     ids.movementIds.push(mv.movement_id);
   });
 
+  test('createMovement: transfer повертає сутність із залишками після операції', async () => {
+    const pid = await makeProduct('ent');
+    const fromLid = await makeLocation('entf');
+    const toLid = await makeLocation('entt');
+    ids.productIds.push(pid); ids.locationIds.push(fromLid, toLid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: fromLid, quantity: 10 });
+    const mv = await movementService.createMovement({
+      movement_type: 'transfer', product_id: pid, from_location_id: fromLid, to_location_id: toLid, quantity: 4, reason: 'ent', created_by: 'test',
+    });
+    ids.movementIds.push(mv.movement_id);
+    expect(mv).toMatchObject({
+      movement_id: expect.any(Number),
+      movement_type: 'transfer',
+      quantity: 4,
+      reason: 'ent',
+      created_by: 'test',
+      product: { id: pid, sku_code: 'SVC-SKU-ent', name: 'Svc Product ent' },
+      from_location: { id: fromLid, location_code: 'SVC-LOC-entf', stock_after: 6 },
+      to_location: { id: toLid, location_code: 'SVC-LOC-entt', stock_after: 4 },
+    });
+  });
+
+  test('createMovement: write_off повертає сутність з to_location null', async () => {
+    const pid = await makeProduct('wo');
+    const lid = await makeLocation('wo');
+    ids.productIds.push(pid); ids.locationIds.push(lid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 5 });
+    const mv = await movementService.createMovement({
+      movement_type: 'write_off', product_id: pid, from_location_id: lid, to_location_id: null, quantity: 2, reason: 'wo', created_by: 'test',
+    });
+    ids.movementIds.push(mv.movement_id);
+    expect(mv.to_location).toBeNull();
+    expect(mv.from_location).toMatchObject({ id: lid, location_code: 'SVC-LOC-wo', stock_after: 3 });
+  });
+
+  test('createMovement: деактивований товар можна списати', async () => {
+    const pid = await makeProduct('deact');
+    const lid = await makeLocation('deact');
+    ids.productIds.push(pid); ids.locationIds.push(lid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: lid, quantity: 4 });
+    await db('product').where({ product_id: pid }).update({ deleted_at: db.fn.now() });
+    const mv = await movementService.createMovement({
+      movement_type: 'write_off', product_id: pid, from_location_id: lid, to_location_id: null, quantity: 4, reason: 't', created_by: 'test',
+    });
+    ids.movementIds.push(mv.movement_id);
+    expect(mv.from_location.stock_after).toBe(0);
+  });
+
+  test('createMovement: неіснуючий товар -> 400 без записів у журналі', async () => {
+    const pid = await makeProduct('ghost');
+    const lid = await makeLocation('ghost');
+    ids.locationIds.push(lid);
+    await db('product').where({ product_id: pid }).del();
+    await expect(movementService.createMovement({
+      movement_type: 'write_off', product_id: pid, from_location_id: lid, to_location_id: null, quantity: 1, reason: 't', created_by: 'test',
+    })).rejects.toMatchObject({ status: 400, message: 'Товар не знайдено.' });
+    const cnt = await db('inventory_movement').where({ from_location_id: lid }).count('* as cnt').first();
+    expect(Number(cnt.cnt)).toBe(0);
+  });
+
+  test('createMovement: неіснуюча комірка-отримувач -> 400 без змін залишків і журналу', async () => {
+    const pid = await makeProduct('noto');
+    const fromLid = await makeLocation('notof');
+    const gone = await makeLocation('noto-gone');
+    ids.productIds.push(pid); ids.locationIds.push(fromLid);
+    await db('inventory_stock').insert({ product_id: pid, location_id: fromLid, quantity: 10 });
+    await db('warehouse_location').where({ location_id: gone }).del();
+    await expect(movementService.createMovement({
+      movement_type: 'transfer', product_id: pid, from_location_id: fromLid, to_location_id: gone, quantity: 3, reason: 't', created_by: 'test',
+    })).rejects.toMatchObject({ status: 400, message: 'Комірку-отримувача не знайдено.' });
+    const stock = await db('inventory_stock').where({ product_id: pid, location_id: fromLid }).first();
+    expect(stock.quantity).toBe(10);
+    const cnt = await db('inventory_movement').where({ product_id: pid }).count('* as cnt').first();
+    expect(Number(cnt.cnt)).toBe(0);
+  });
+
   test('receiveOrder і createMovement паралельно на спільних комірках: без deadlock', async () => {
     const stamp = Date.now();
     const sid = await makeSupplier('dl' + stamp);
