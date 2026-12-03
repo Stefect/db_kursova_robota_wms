@@ -77,7 +77,7 @@ erDiagram
 | version | INTEGER | NOT NULL, DEFAULT 1 | Версія для оптимістичного блокування |
 | deleted_at | TIMESTAMP | NULL | Мітка м'якого видалення (NULL = активний) |
 
-Індекси: PK `supplier_pkey`, `idx_supplier_deleted_at`.  
+Індекси: PK `supplier_pkey`, UNIQUE `supplier_email_key`, `idx_supplier_deleted_at`.  
 Зв'язки: один-до-багатьох з `supply_order`.
 
 ### Таблиця: `product`
@@ -108,7 +108,7 @@ erDiagram
 | max_capacity | INTEGER | NOT NULL, CHECK (>0) | Місткість |
 
 Обмеження: `uk_zone_shelf UNIQUE (zone, shelf_number)`.  
-Індекси: PK, UNIQUE `location_code`, UNIQUE `uk_zone_shelf`, `idx_inventory_stock_location`, `idx_inventory_movement_from`, `idx_inventory_movement_to`.  
+Індекси: PK, UNIQUE `location_code`, UNIQUE `uk_zone_shelf`, `idx_inventory_movement_from`, `idx_inventory_movement_to`.  
 Зв'язки: один-до-багатьох з `supply_item`, `inventory_stock`, `inventory_movement`.
 
 ### Таблиця: `supply_order`
@@ -151,7 +151,8 @@ PK: складений `(order_id, product_id)`.
 | location_id | INTEGER | NOT NULL, FK → warehouse_location | Комірка |
 | quantity | INTEGER | NOT NULL, CHECK (>=0) | Кількість |
 
-PK: складений `(product_id, location_id)`.
+PK: складений `(product_id, location_id)`.  
+Індекси: `idx_inventory_stock_location`.
 
 ### Таблиця: `inventory_movement`
 Призначення: журнал переміщень і списань.
@@ -169,7 +170,7 @@ PK: складений `(product_id, location_id)`.
 | created_by | VARCHAR(100) | NOT NULL | Автор |
 
 Обмеження: `chk_different_locations`, `chk_movement_target`.  
-Індекси: `idx_inventory_movement_product_date`, `idx_inventory_movement_from`.
+Індекси: `idx_inventory_movement_product_date`, `idx_inventory_movement_from`, `idx_inventory_movement_to`.
 
 ### Матеріалізоване представлення: `mv_product_stock_summary`
 Призначення: денормалізоване зведення для всіх товарів, включно з товарами без залишку (`total_qty = 0`, `locations_cnt = 0`); у суму та кількість комірок входять лише додатні залишки.
