@@ -292,3 +292,48 @@ ORDER BY rnk, company_name;
 | ТОВ ЕлектроПостач | 1 | 105000.00 | 1 | 63.44 |
 | ТОВ КабельТрейд | 1 | 42000.00 | 2 | 25.38 |
 | ПрАТ ТехноСвіт | 1 | 18500.00 | 3 | 11.18 |
+
+---
+
+## Запит 10: Список залишків по комірках
+
+Бізнес-питання: Яка кількість кожного товару є в кожній комірці?
+
+SQL-запит:
+```sql
+SELECT p.sku_code, p.name, l.location_code, st.quantity
+FROM inventory_stock st
+JOIN product p ON p.product_id = st.product_id
+JOIN warehouse_location l ON l.location_id = st.location_id
+WHERE st.quantity > 0
+ORDER BY p.sku_code, l.location_code;
+```
+
+Пояснення:
+- Список не показує рядки з нульовою кількістю.
+- У вебзастосунку доступний пошук за артикулом, назвою товару або кодом комірки та посторінковий перегляд.
+
+---
+
+## Запит 11: Журнал рухів з фільтром за типом
+
+Бізнес-питання: Які переміщення або списання виконувалися, і що було найновішим?
+
+SQL-запит:
+```sql
+SELECT m.movement_id, m.movement_type, p.sku_code,
+       fl.location_code AS from_loc, tl.location_code AS to_loc,
+       m.quantity, m.reason, m.movement_date, m.created_by
+FROM inventory_movement m
+JOIN product p ON p.product_id = m.product_id
+JOIN warehouse_location fl ON fl.location_id = m.from_location_id
+LEFT JOIN warehouse_location tl ON tl.location_id = m.to_location_id
+WHERE m.movement_type = 'transfer' -- необов'язковий фільтр: 'transfer' або 'write_off'
+ORDER BY m.movement_date DESC, m.movement_id DESC;
+```
+
+Пояснення:
+- Фільтр типу необов'язковий: без нього показуються обидва типи — `transfer` і `write_off`.
+- Для списання `to_location_id` відсутній, тому цільова комірка приєднана через `LEFT JOIN`.
+- Новіші рухи показуються першими; `movement_id DESC` задає стабільний порядок для однакової дати.
+- У вебзастосунку журнал також підтримує пошук за артикулом, автором або причиною та посторінковий перегляд.

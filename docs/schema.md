@@ -4,6 +4,50 @@
 
 ```mermaid
 erDiagram
+    SUPPLIER {
+        int supplier_id PK
+        string company_name
+    }
+    SUPPLY_ORDER {
+        int order_id PK
+        int supplier_id FK
+        string order_number UK
+        order_status status
+    }
+    SUPPLY_ITEM {
+        int order_id PK, FK
+        int product_id PK, FK
+        int location_id FK
+        int quantity
+    }
+    PRODUCT {
+        int product_id PK
+        string sku_code UK
+        string name
+        int min_stock_level
+    }
+    WAREHOUSE_LOCATION {
+        int location_id PK
+        string location_code UK
+        string zone
+        string shelf_number
+    }
+    INVENTORY_STOCK {
+        int product_id PK, FK
+        int location_id PK, FK
+        int quantity
+    }
+    INVENTORY_MOVEMENT {
+        int movement_id PK
+        movement_kind movement_type
+        int product_id FK
+        int from_location_id FK
+        int to_location_id FK
+        int quantity
+        timestamp movement_date
+        string created_by
+    }
+
     SUPPLIER ||--o{ SUPPLY_ORDER : "supplies"
     SUPPLY_ORDER ||--o{ SUPPLY_ITEM : "contains"
     PRODUCT ||--o{ SUPPLY_ITEM : "included_in"
@@ -12,8 +56,10 @@ erDiagram
     WAREHOUSE_LOCATION ||--o{ INVENTORY_STOCK : "holds_stock"
     PRODUCT ||--o{ INVENTORY_MOVEMENT : "moves"
     WAREHOUSE_LOCATION ||--o{ INVENTORY_MOVEMENT : "from_location"
-    WAREHOUSE_LOCATION |o--o{ INVENTORY_MOVEMENT : "to_location (порожня при списанні)"
+    WAREHOUSE_LOCATION |o--o{ INVENTORY_MOVEMENT : "to_location (NULL при списанні)"
 ```
+
+У `SUPPLY_ITEM` та `INVENTORY_STOCK` первинні ключі складені з двох FK. Для руху комірка-відправник обов'язкова; комірка-отримувач потрібна для `transfer` і відсутня для `write_off`.
 
 ## Опис таблиць
 
