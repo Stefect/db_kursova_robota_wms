@@ -20,7 +20,7 @@
         <% }) %>
       </select>
     </label>
-    <label>Мінімальний залишок <input name="min_stock_level" type="number" min="0" value="<%= values.min_stock_level || 0 %>"></label>
+    <label>Мінімальний залишок <input name="min_stock_level" type="number" min="0" max="2147483647" value="<%= values.min_stock_level || 0 %>"></label>
     <button type="submit">Зберегти</button>
   </form>
 </body>

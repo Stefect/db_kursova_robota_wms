@@ -1,4 +1,5 @@
 const { db } = require('../db');
+const { validateLocation } = require('../validators/locationValidator');
 
 function httpError(status, message) {
   const err = new Error(message);
@@ -7,26 +8,25 @@ function httpError(status, message) {
 }
 
 // Оновлення комірки з песимістичним блокуванням: нова місткість не може бути меншою за поточний залишок
-async function updateLocation(locationId, { location_code, zone, shelf_number, max_capacity }) {
-  const code = String(location_code || '').trim();
-  const zoneName = String(zone || '').trim();
-  const shelf = String(shelf_number || '').trim();
-  const capacity = Number(max_capacity);
-  if (!code || !zoneName || !shelf) throw httpError(400, 'Код, зона і стелаж обов’язкові.');
-  if (!Number.isInteger(capacity) || capacity <= 0) throw httpError(400, 'Місткість має бути цілим числом > 0.');
+async function updateLocation(locationId, payload) {
+  const id = Number(locationId);
+  if (!/^[1-9]\d*$/.test(String(locationId)) || !Number.isInteger(id) || id > 2147483647) {
+    throw httpError(404, 'Комірку не знайдено.');
+  }
+  const location = validateLocation(payload);
 
   try {
     return await db.transaction(async (trx) => {
-      const location = await trx('warehouse_location').where({ location_id: locationId }).forUpdate().first();
-      if (!location) throw httpError(404, 'Комірку не знайдено.');
+      const current = await trx('warehouse_location').where({ location_id: id }).forUpdate().first();
+      if (!current) throw httpError(404, 'Комірку не знайдено.');
 
-      const usedRow = await trx('inventory_stock').where({ location_id: locationId }).sum('quantity as used').first();
+      const usedRow = await trx('inventory_stock').where({ location_id: id }).sum('quantity as used').first();
       const used = Number(usedRow?.used || 0);
-      if (capacity < used) throw httpError(409, `Місткість не може бути меншою за поточний залишок (${used}).`);
+      if (location.max_capacity < used) throw httpError(409, `Місткість не може бути меншою за поточний залишок (${used}).`);
 
       const [updated] = await trx('warehouse_location')
-        .where({ location_id: locationId })
-        .update({ location_code: code, zone: zoneName, shelf_number: shelf, max_capacity: capacity })
+        .where({ location_id: id })
+        .update(location)
         .returning('*');
       return updated;
     });

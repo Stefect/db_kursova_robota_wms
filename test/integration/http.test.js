@@ -102,6 +102,24 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect((await post('/products', productData(`HTTP-P-${stamp}`))).status).toBe(400);
   });
 
+  test('некоректні дані товару та комірки повертають 400, неіснуючі записи — 404', async () => {
+    expect((await post('/products', { sku_code: `HTTP-BAD-${stamp}` })).status).toBe(400);
+    const product = await seedProduct('invalidedit');
+    expect((await post(`/products/${product}`, { sku_code: `HTTP-BAD-EDIT-${stamp}` })).status).toBe(400);
+    const maxProductId = Number((await db('product').max('product_id as max').first()).max || 0);
+    const missingProductId = maxProductId + 1;
+    expect((await get(`/products/${missingProductId}/edit`)).status).toBe(404);
+    expect((await post(`/products/${missingProductId}`, productData(`HTTP-MISSING-${stamp}`))).status).toBe(404);
+
+    expect((await post('/locations', { location_code: '', zone: 'Z', shelf_number: 'S', max_capacity: 'invalid' })).status).toBe(400);
+    const location = await seedLocation('invalidedit');
+    expect((await post(`/locations/${location}`, locationData(`HTTP-X-invalidedit-${stamp}`, 'invalid'))).status).toBe(400);
+    const maxLocationId = Number((await db('warehouse_location').max('location_id as max').first()).max || 0);
+    const missingLocationId = maxLocationId + 1;
+    expect((await get(`/locations/${missingLocationId}/edit`)).status).toBe(404);
+    expect((await post(`/locations/${missingLocationId}`, locationData('HTTP-MISSING-LOC', '100'))).status).toBe(404);
+  });
+
   test.each(['/', '/products', '/suppliers', '/locations', '/orders', '/stock', '/movements', '/reports', '/orders/new', '/movements/new'])(
     'сторінка %s відкривається',
     async (path) => {
@@ -243,6 +261,25 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     const invalid = await postJson('/movements', { ...payload, quantity: -1 });
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toHaveProperty('error');
+  });
+
+  test.each([
+    ['reason', 'r'.repeat(256)],
+    ['created_by', 'u'.repeat(101)],
+  ])('POST /movements JSON: задовгий %s повертає 400', async (field, value) => {
+    const product = await seedProduct(`mvlong-${field}`);
+    const location = await seedLocation(`mvlong-${field}`);
+    const response = await postJson('/movements', {
+      movement_type: 'write_off',
+      product_id: product,
+      from_location_id: location,
+      quantity: 1,
+      reason: 'Reason',
+      created_by: 'User',
+      [field]: value,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'Некоректний запит.' });
   });
 
   test('POST /movements: некоректний JSON -> 400 з полем error', async () => {

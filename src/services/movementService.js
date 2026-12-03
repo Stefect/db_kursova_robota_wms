@@ -8,7 +8,7 @@ function httpError(status, message) {
 }
 
 async function createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by }) {
-  validateMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, created_by });
+  validateMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });
   const pid = Number(product_id);
   const fromId = Number(from_location_id);
   const qty = Number(quantity);
