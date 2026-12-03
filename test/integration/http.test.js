@@ -132,6 +132,10 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(html).toContain(`HTTP-P-${stamp}`);
   });
 
+  test('повторний параметр пошуку повертає 400', async () => {
+    expect((await get('/stock?q=a&q=b')).status).toBe(400);
+  });
+
   test('пошук і пагінація працюють для залишків та журналу рухів', async () => {
     const stockRows = [];
     for (let i = 0; i < 13; i += 1) {
@@ -146,8 +150,8 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(stockSearch).toContain('Знайдено: 1');
     expect(stockSearch).toContain(`HTTP-X-search-stock-05-${stamp}`);
 
-    const stockPage1 = await (await get(`/stock?q=HTTP-X-search-stock-${stamp}&page=1`)).text();
-    const stockPage2 = await (await get(`/stock?q=HTTP-X-search-stock-${stamp}&page=2`)).text();
+    const stockPage1 = await (await get(`/stock?q=HTTP-X-search-stock-&page=1`)).text();
+    const stockPage2 = await (await get(`/stock?q=HTTP-X-search-stock-&page=2`)).text();
     const rowCount = (html) => (html.split('<tbody>')[1].split('</tbody>')[0].match(/<tr>/g) || []).length;
     expect(rowCount(stockPage1)).toBe(12);
     expect(rowCount(stockPage2)).toBe(1);
@@ -220,7 +224,7 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(html).toContain('href="/orders/new">Нова накладна</a>');
   });
 
-  test('нульові залишки не відображаються у списку та звітах по запасах', async () => {
+  test('нульові залишки відсутні у списку, але товари відображаються у звітах з нулем', async () => {
     const stocked = await seedProduct('nzstk');
     const empty = await seedProduct('nzempty');
     const stockedCode = `HTTP-X-nzstk-${stamp}`;
@@ -244,13 +248,20 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     const reportsHtml = await (await get('/reports')).text();
     const stockByProduct = reportsHtml.split('<h3>2.1 Залишки по товарах</h3>')[1].split('<h3>2.2')[0];
     expect(stockByProduct).toContain(stockedCode);
-    expect(stockByProduct).not.toContain(emptyCode);
+    expect(stockByProduct).toContain(`<td>${emptyCode}</td><td>${emptyCode}</td><td>0</td>`);
+
+    const shareByProduct = reportsHtml.split('<h3>5.1 Скалярний: частка кожного товару в загальному залишку</h3>')[1].split('<h3>5.2')[0];
+    expect(shareByProduct).toContain(`<td>${emptyCode}</td><td>${emptyCode}</td><td>0</td>`);
+
+    const ranking = reportsHtml.split('<h3>7.1 DENSE_RANK за залишком</h3>')[1].split('</section>')[0];
+    const emptyRankRow = ranking.split('<tr>').find((row) => row.includes(`<td>${emptyCode}</td>`));
+    expect(emptyRankRow).toContain('<td>0</td>');
 
     const multipleLocations = reportsHtml.split('<h3>3.3 Товари у більше ніж одній комірці</h3>')[1].split('<h2>4.')[0];
     expect(multipleLocations).not.toContain(stockedCode);
     const summary = reportsHtml.split('<h2>Денормалізація: матеріалізоване представлення mv_product_stock_summary</h2>')[1].split('</section>')[0];
     expect(summary).toContain(`<td>${stockedCode}</td><td>${stockedCode}</td><td>5</td><td>1</td>`);
-    expect(summary).not.toContain(emptyCode);
+    expect(summary).toContain(`<td>${emptyCode}</td><td>${emptyCode}</td><td>0</td><td>0</td>`);
   });
 
   test('звіт постачальників понад 30000 враховує лише отримані накладні', async () => {
@@ -347,9 +358,25 @@ describe('HTTP-маршрути (інтеграційні)', () => {
   });
 
   test.each([
-    ['reason', 'r'.repeat(256)],
-    ['created_by', 'u'.repeat(101)],
-  ])('POST /movements JSON: задовгий %s повертає 400', async (field, value) => {
+    ['product_id', 1e20, 'Товар обов’язковий.'],
+    ['quantity', true, 'Кількість має бути цілим числом > 0.'],
+  ])('POST /movements JSON: некоректне %s повертає 400', async (field, value, error) => {
+    const response = await postJson('/movements', {
+      movement_type: 'write_off',
+      product_id: 1,
+      from_location_id: 1,
+      quantity: 1,
+      created_by: 'test',
+      [field]: value,
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+  });
+
+  test.each([
+    ['reason', 'r'.repeat(256), 'Причина не може бути довшою за 255 символів.'],
+    ['created_by', 'u'.repeat(101), 'Автор не може бути довшим за 100 символів.'],
+  ])('POST /movements JSON: задовгий %s повертає 400 з конкретним повідомленням', async (field, value, error) => {
     const product = await seedProduct(`mvlong-${field}`);
     const location = await seedLocation(`mvlong-${field}`);
     const response = await postJson('/movements', {
@@ -362,7 +389,7 @@ describe('HTTP-маршрути (інтеграційні)', () => {
       [field]: value,
     });
     expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ error: 'Некоректний запит.' });
+    expect(await response.json()).toEqual({ error });
   });
 
   test('POST /movements: некоректний JSON -> 400 з полем error', async () => {
@@ -440,7 +467,8 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(row('rnka').rnk).toBeLessThan(row('rnkb').rnk);
     expect(row('rnkb').rnk).toBe(row('rnkc').rnk);
     expect(row('rnkd')).toBeUndefined();
-    expect(row('rnke')).toBeUndefined();
+    expect(row('rnke')).toMatchObject({ total_qty: 0 });
+    expect(row('rnke').rnk).toBeGreaterThan(row('rnka').rnk);
   });
 
   test('POST /orders/:id/items/:productId/delete: видалення останньої позиції -> total_cost 0', async () => {
