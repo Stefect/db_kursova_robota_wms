@@ -1,6 +1,7 @@
 const { db } = require('../../src/db');
 const { app } = require('../../src/server');
 const { getSupplierRanking } = require('../../src/queries/supplierRanking');
+const { getProductStockRanking } = require('../../src/queries/productStockRanking');
 
 const stamp = Date.now();
 let server;
@@ -14,6 +15,50 @@ const supplierData = (name) => ({
 });
 const productData = (sku) => ({ sku_code: sku, name: sku, unit: 'piece', min_stock_level: '0' });
 const locationData = (code, cap = '100') => ({ location_code: code, zone: code, shelf_number: code, max_capacity: cap });
+const postJson = (path, body) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+const extra = { supplierIds: [], productIds: [], locationIds: [] };
+
+const seedSupplier = async (tag, deleted = false) => {
+  const [row] = await db('supplier').insert({
+    company_name: `HTTP-X-${tag}-${stamp}`,
+    contact_person: 'Contact',
+    phone: '+380000000000',
+    email: `x-${tag}-${stamp}@example.com`,
+    address: 'Address',
+    deleted_at: deleted ? db.fn.now() : null,
+  }).returning('supplier_id');
+  extra.supplierIds.push(row.supplier_id);
+  return row.supplier_id;
+};
+
+const seedProduct = async (tag) => {
+  const code = `HTTP-X-${tag}-${stamp}`;
+  const [row] = await db('product').insert({ sku_code: code, name: code, unit: 'piece', min_stock_level: 0 }).returning('product_id');
+  extra.productIds.push(row.product_id);
+  return row.product_id;
+};
+
+const seedLocation = async (tag) => {
+  const code = `HTTP-X-${tag}-${stamp}`;
+  const [row] = await db('warehouse_location').insert({ location_code: code, zone: code, shelf_number: code, max_capacity: 1000 }).returning('location_id');
+  extra.locationIds.push(row.location_id);
+  return row.location_id;
+};
+
+const cleanupExtra = async () => {
+  const orders = db('supply_order').whereIn('supplier_id', extra.supplierIds).select('order_id');
+  await db('supply_item').whereIn('order_id', orders).del();
+  await db('supply_order').whereIn('supplier_id', extra.supplierIds).del();
+  await db('inventory_movement').whereIn('product_id', extra.productIds).del();
+  await db('inventory_movement').whereIn('from_location_id', extra.locationIds).del();
+  await db('inventory_movement').whereIn('to_location_id', extra.locationIds).del();
+  await db('inventory_stock').whereIn('product_id', extra.productIds).del();
+  await db('inventory_stock').whereIn('location_id', extra.locationIds).del();
+  await db('product').whereIn('product_id', extra.productIds).del();
+  await db('warehouse_location').whereIn('location_id', extra.locationIds).del();
+  await db('supplier').whereIn('supplier_id', extra.supplierIds).del();
+};
 
 const sid = () => db('supplier').where({ company_name: `HTTP-S-${stamp}` }).first();
 const pid = () => db('product').where({ sku_code: `HTTP-P-${stamp}` }).first();
@@ -27,6 +72,7 @@ beforeAll((done) => {
 });
 
 afterAll(async () => {
+  await cleanupExtra();
   const supplier = await sid();
   const product = await pid();
   if (supplier) {
@@ -121,5 +167,113 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     const { product_id } = await pid();
     expect((await post(`/products/${product_id}/soft-delete`)).status).toBe(302);
     expect((await post(`/products/${product_id}/soft-delete`)).status).toBe(409);
+  });
+
+  test('POST /movements JSON: 201 із сутністю, 400 з полем error', async () => {
+    const product = await seedProduct('mvj');
+    const from = await seedLocation('mvjf');
+    const to = await seedLocation('mvjt');
+    await db('inventory_stock').insert({ product_id: product, location_id: from, quantity: 10 });
+    const payload = { movement_type: 'transfer', product_id: product, from_location_id: from, to_location_id: to, quantity: 3, reason: 'json', created_by: 'test' };
+    const created = await postJson('/movements', payload);
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({
+      movement_type: 'transfer',
+      product: { id: product },
+      from_location: { id: from, stock_after: 7 },
+      to_location: { id: to, stock_after: 3 },
+    });
+    const missing = await postJson('/movements', { ...payload, to_location_id: 999999999 });
+    expect(missing.status).toBe(400);
+    expect(await missing.json()).toEqual({ error: 'Комірку-отримувача не знайдено.' });
+    const invalid = await postJson('/movements', { ...payload, quantity: -1 });
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toHaveProperty('error');
+  });
+
+  test('POST /movements: некоректний JSON -> 400 з полем error', async () => {
+    const res = await fetch(base + '/movements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"movement_type":' });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Некоректний запит.' });
+  });
+
+  test('POST /orders: деактивований постачальник -> 400, накладна не створена', async () => {
+    const supplier = await seedSupplier('ordoff', true);
+    const number = `HTTP-DO-${stamp}`;
+    expect((await post('/orders', { order_number: number, supplier_id: supplier })).status).toBe(400);
+    expect(await db('supply_order').where({ order_number: number }).first()).toBeUndefined();
+  });
+
+  test('POST /locations/:id/delete: порожня комірка видаляється, комірка з залишками -> 400', async () => {
+    const empty = await seedLocation('lde');
+    expect((await post(`/locations/${empty}/delete`)).status).toBe(302);
+    expect(await db('warehouse_location').where({ location_id: empty }).first()).toBeUndefined();
+    const busy = await seedLocation('ldb');
+    const product = await seedProduct('ldb');
+    await db('inventory_stock').insert({ product_id: product, location_id: busy, quantity: 1 });
+    expect((await post(`/locations/${busy}/delete`)).status).toBe(400);
+    expect(await db('warehouse_location').where({ location_id: busy }).first()).toBeTruthy();
+  });
+
+  test('POST /orders/:id/items/:productId/delete: видаляє позицію, перераховує total_cost, оприбуткована -> 400', async () => {
+    const supplier = await seedSupplier('itm');
+    const first = await seedProduct('itm1');
+    const second = await seedProduct('itm2');
+    const location = await seedLocation('itm');
+    const [draft] = await db('supply_order').insert({ order_number: `HTTP-IT-${stamp}`, supplier_id: supplier, status: 'draft', total_cost: 35 }).returning('order_id');
+    await db('supply_item').insert([
+      { order_id: draft.order_id, product_id: first, location_id: location, quantity: 2, unit_price: 10, batch_number: 'B1' },
+      { order_id: draft.order_id, product_id: second, location_id: location, quantity: 3, unit_price: 5, batch_number: 'B2' },
+    ]);
+    expect((await post(`/orders/${draft.order_id}/items/${first}/delete`)).status).toBe(302);
+    expect((await db('supply_item').where({ order_id: draft.order_id })).map((i) => i.product_id)).toEqual([second]);
+    expect(Number((await db('supply_order').where({ order_id: draft.order_id }).first()).total_cost)).toBe(15);
+    const [received] = await db('supply_order').insert({ order_number: `HTTP-IR-${stamp}`, supplier_id: supplier, status: 'received', total_cost: 15 }).returning('order_id');
+    await db('supply_item').insert({ order_id: received.order_id, product_id: second, location_id: location, quantity: 3, unit_price: 5, batch_number: 'B3' });
+    expect((await post(`/orders/${received.order_id}/items/${second}/delete`)).status).toBe(400);
+    expect(await db('supply_item').where({ order_id: received.order_id, product_id: second }).first()).toBeTruthy();
+  });
+
+  test('POST /suppliers/:id/soft-delete: 302, повторно 409, зникає зі списку', async () => {
+    const supplier = await seedSupplier('sdl');
+    const search = `/suppliers?q=HTTP-X-sdl-${stamp}`;
+    expect(await (await get(search)).text()).toContain(`/suppliers/${supplier}/edit`);
+    expect((await post(`/suppliers/${supplier}/soft-delete`)).status).toBe(302);
+    expect((await post(`/suppliers/${supplier}/soft-delete`)).status).toBe(409);
+    expect(await (await get(search)).text()).not.toContain(`/suppliers/${supplier}/edit`);
+  });
+
+  test('getProductStockRanking: суми по товарах, відносний rnk і без деактивованих', async () => {
+    const location = await seedLocation('rnk');
+    const top = await seedProduct('rnka');
+    const mid = await seedProduct('rnkb');
+    const tie = await seedProduct('rnkc');
+    const hidden = await seedProduct('rnkd');
+    await db('inventory_stock').insert([
+      { product_id: top, location_id: location, quantity: 50 },
+      { product_id: mid, location_id: location, quantity: 20 },
+      { product_id: tie, location_id: location, quantity: 20 },
+      { product_id: hidden, location_id: location, quantity: 999 },
+    ]);
+    await db('product').where({ product_id: hidden }).update({ deleted_at: db.fn.now() });
+    const rows = await getProductStockRanking(db);
+    const row = (tag) => rows.find((r) => r.sku_code === `HTTP-X-${tag}-${stamp}`);
+    expect(row('rnka')).toMatchObject({ total_qty: 50 });
+    expect(row('rnkb')).toMatchObject({ total_qty: 20 });
+    expect(row('rnkc')).toMatchObject({ total_qty: 20 });
+    expect(row('rnka').rnk).toBeLessThan(row('rnkb').rnk);
+    expect(row('rnkb').rnk).toBe(row('rnkc').rnk);
+    expect(row('rnkd')).toBeUndefined();
+  });
+
+  test('POST /orders/:id/items/:productId/delete: видалення останньої позиції -> total_cost 0', async () => {
+    const supplier = await seedSupplier('lastitm');
+    const product = await seedProduct('lastitm');
+    const location = await seedLocation('lastitm');
+    const [order] = await db('supply_order').insert({ order_number: `HTTP-LI-${stamp}`, supplier_id: supplier, status: 'draft', total_cost: 20 }).returning('order_id');
+    await db('supply_item').insert({ order_id: order.order_id, product_id: product, location_id: location, quantity: 4, unit_price: 5, batch_number: 'B4' });
+    expect((await post(`/orders/${order.order_id}/items/${product}/delete`)).status).toBe(302);
+    expect(await db('supply_item').where({ order_id: order.order_id }).first()).toBeUndefined();
+    expect(Number((await db('supply_order').where({ order_id: order.order_id }).first()).total_cost)).toBe(0);
   });
 });
