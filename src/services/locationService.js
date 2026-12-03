@@ -7,12 +7,38 @@ function httpError(status, message) {
   return err;
 }
 
-// Оновлення комірки з песимістичним блокуванням: нова місткість не може бути меншою за поточний залишок
-async function updateLocation(locationId, payload) {
+function getLocationId(locationId) {
   const id = Number(locationId);
   if (!/^[1-9]\d*$/.test(String(locationId)) || !Number.isInteger(id) || id > 2147483647) {
     throw httpError(404, 'Комірку не знайдено.');
   }
+  return id;
+}
+
+async function createLocation(payload) {
+  const location = validateLocation(payload);
+  try {
+    await db('warehouse_location').insert(location);
+  } catch (err) {
+    if (err.code === '23505') throw httpError(400, 'Комірка з таким кодом або (зона, стелаж) вже існує');
+    if (err.code === '23514') throw httpError(400, 'Місткість має бути > 0');
+    throw err;
+  }
+}
+
+async function deleteLocation(locationId) {
+  const id = getLocationId(locationId);
+  try {
+    return await db('warehouse_location').where({ location_id: id }).del();
+  } catch (err) {
+    if (err.code === '23503') throw httpError(400, 'Неможливо видалити: є пов\'язані залишки/рухи/позиції.');
+    throw err;
+  }
+}
+
+// Оновлення комірки з песимістичним блокуванням: нова місткість не може бути меншою за поточний залишок
+async function updateLocation(locationId, payload) {
+  const id = getLocationId(locationId);
   const location = validateLocation(payload);
 
   try {
@@ -36,4 +62,4 @@ async function updateLocation(locationId, payload) {
   }
 }
 
-module.exports = { updateLocation };
+module.exports = { createLocation, deleteLocation, updateLocation };

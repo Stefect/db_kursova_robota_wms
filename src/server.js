@@ -5,10 +5,12 @@ const { db } = require('./db');
 const orderService = require('./services/orderService');
 const movementService = require('./services/movementService');
 const locationService = require('./services/locationService');
+const productService = require('./services/productService');
 const { getSupplierRanking } = require('./queries/supplierRanking');
 const { getProductStockRanking } = require('./queries/productStockRanking');
+const { getStockList } = require('./queries/stock');
+const { getMovementList } = require('./queries/movements');
 const { validateProduct } = require('./validators/productValidator');
-const { validateLocation } = require('./validators/locationValidator');
 
 const app = express();
 const isValidDatabaseId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
@@ -107,16 +109,7 @@ const lists = {
   stock: {
     title: 'Залишки по комірках',
     searchColumn: 'sku_code',
-    fetch: (q = '') => {
-      const query = db('inventory_stock as st')
-        .join('product as p', 'p.product_id', 'st.product_id')
-        .join('warehouse_location as l', 'l.location_id', 'st.location_id')
-        .select('p.sku_code', 'p.name', 'l.location_code', 'st.quantity')
-        .where('st.quantity', '>', 0)
-        .orderBy('p.sku_code', 'l.location_code');
-      if (q) query.where((b) => b.where('p.sku_code', 'ilike', `%${q}%`).orWhere('p.name', 'ilike', `%${q}%`).orWhere('l.location_code', 'ilike', `%${q}%`));
-      return query;
-    },
+    fetch: (q = '') => getStockList(db, q),
     columns: [
       { key: 'sku_code', label: 'Артикул' },
       { key: 'name', label: 'Товар' },
@@ -127,16 +120,7 @@ const lists = {
   movements: {
     title: 'Журнал переміщень і списань',
     searchColumn: 'sku_code',
-    fetch: (q = '') => {
-      const query = db('inventory_movement as m')
-        .join('product as p', 'p.product_id', 'm.product_id')
-        .join('warehouse_location as fl', 'fl.location_id', 'm.from_location_id')
-        .leftJoin('warehouse_location as tl', 'tl.location_id', 'm.to_location_id')
-        .select('m.movement_id', 'm.movement_type', 'p.sku_code', 'fl.location_code as from_loc', 'tl.location_code as to_loc', 'm.quantity', 'm.reason', 'm.movement_date', 'm.created_by')
-        .orderBy('m.movement_date', 'm.movement_id');
-      if (q) query.where((b) => b.where('p.sku_code', 'ilike', `%${q}%`).orWhere('m.created_by', 'ilike', `%${q}%`).orWhere('m.reason', 'ilike', `%${q}%`));
-      return query;
-    },
+    fetch: (q = '') => getMovementList(db, q),
     columns: [
       { key: 'movement_id', label: 'ID' },
       { key: 'movement_type', label: 'Тип' },
@@ -282,13 +266,11 @@ app.get('/locations/new', (req, res) => {
 
 app.post('/locations', async (req, res, next) => {
   try {
-    await db('warehouse_location').insert(validateLocation(req.body));
+    await locationService.createLocation(req.body);
     res.redirect('/locations');
   } catch (err) {
-    const messages = { '23505': 'Комірка з таким кодом або (зона, стелаж) вже існує', '23514': 'Місткість має бути > 0' };
-    const error = err.status ? err.message : messages[err.code];
-    if (!error) return next(err);
-    res.status(err.status || 400).render('location_form', { error, values: req.body || {} });
+    if (!err.status) return next(err);
+    res.status(err.status).render('location_form', { error: err.message, values: req.body || {} });
   }
 });
 
@@ -313,11 +295,11 @@ app.post('/locations/:id', async (req, res, next) => {
 
 app.post('/locations/:id/delete', async (req, res, next) => {
   try {
-    await db('warehouse_location').where({ location_id: req.params.id }).del();
+    await locationService.deleteLocation(req.params.id);
     res.redirect('/locations');
   } catch (err) {
-    if (err.code === '23503') return res.status(400).send('Неможливо видалити: є пов\'язані залишки/рухи/позиції. <a href="/locations">Назад</a>');
-    next(err);
+    if (!err.status) return next(err);
+    res.status(err.status).send(`${err.message} <a href="/locations">Назад</a>`);
   }
 });
 
@@ -350,12 +332,12 @@ app.post('/products/:id/delete', async (req, res, next) => {
 
 app.post('/products/:id/soft-delete', async (req, res, next) => {
   try {
-    const affected = await db('product').where({ product_id: req.params.id }).whereNull('deleted_at').update({ deleted_at: db.fn.now() });
-    if (affected === 0) {
-      return res.status(409).send('Товар не знайдено або вже деактивовано. <a href="/products">Назад</a>');
-    }
+    await productService.softDeleteProduct(req.params.id);
     res.redirect('/products');
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (!err.status) return next(err);
+    res.status(err.status).send(`${err.message} <a href="/products">Назад</a>`);
+  }
 });
 
 app.get('/products/:id/edit', async (req, res, next) => {
