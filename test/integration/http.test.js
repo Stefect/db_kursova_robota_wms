@@ -120,6 +120,13 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect((await post(`/locations/${missingLocationId}`, locationData('HTTP-MISSING-LOC', '100'))).status).toBe(404);
   });
 
+  test('форма позиції для неіснуючої накладної -> 404, як у сусідніх маршрутах', async () => {
+    const maxOrderId = Number((await db('supply_order').max('order_id as max').first()).max || 0);
+    const missingOrderId = maxOrderId + 1;
+    expect((await get(`/orders/${missingOrderId}/items/new`)).status).toBe(404);
+    expect((await get(`/orders/${missingOrderId}`)).status).toBe(404);
+  });
+
   test.each(['/', '/products', '/suppliers', '/locations', '/orders', '/stock', '/movements', '/reports', '/orders/new', '/movements/new'])(
     'сторінка %s відкривається',
     async (path) => {
@@ -134,6 +141,33 @@ describe('HTTP-маршрути (інтеграційні)', () => {
 
   test('повторний параметр пошуку повертає 400', async () => {
     expect((await get('/stock?q=a&q=b')).status).toBe(400);
+  });
+
+  test('пошук сприймає % і _ та \\ буквально', async () => {
+    await seedProduct('lk%a');
+    await seedProduct('lkxa');
+    await seedProduct('lk_b');
+    await seedProduct('lkyb');
+    await seedProduct('lk\\c');
+    const search = async (q) => (await get(`/products?q=${encodeURIComponent(q)}`)).text();
+
+    const percentHtml = await search('HTTP-X-lk%');
+    expect(percentHtml).toContain('Знайдено: 1');
+    expect(percentHtml).toContain(`HTTP-X-lk%a-${stamp}`);
+    expect(percentHtml).not.toContain(`HTTP-X-lkxa-${stamp}`);
+
+    const underscoreHtml = await search('HTTP-X-lk_b');
+    expect(underscoreHtml).toContain('Знайдено: 1');
+    expect(underscoreHtml).toContain(`HTTP-X-lk_b-${stamp}`);
+    expect(underscoreHtml).not.toContain(`HTTP-X-lkyb-${stamp}`);
+
+    const backslashRes = await get(`/products?q=${encodeURIComponent('HTTP-X-lk\\')}`);
+    expect(backslashRes.status).toBe(200);
+    expect(await backslashRes.text()).toContain(`HTTP-X-lk\\c-${stamp}`);
+
+    const allPercent = await search('%');
+    expect(allPercent).toContain('Знайдено: 1');
+    expect(allPercent).toContain(`HTTP-X-lk%a-${stamp}`);
   });
 
   test('пошук і пагінація працюють для залишків та журналу рухів', async () => {
@@ -193,9 +227,9 @@ describe('HTTP-маршрути (інтеграційні)', () => {
       },
     ]);
 
-    const movementSearch = await (await get(`/movements?q=${encodeURIComponent(`HTTP-X-search-movement-05-${stamp}`)}`)).text();
+    const movementSearch = await (await get(`/movements?q=${encodeURIComponent(`HTTP-X-journal-page-${stamp}-05`)}`)).text();
     expect(movementSearch).toContain('Знайдено: 1');
-    expect(movementSearch).toContain(`HTTP-X-search-movement-05-${stamp}`);
+    expect(movementSearch).toContain(`HTTP-X-journal-page-${stamp}-05`);
 
     const movementPage1 = await (await get(`/movements?q=HTTP-X-journal-page-${stamp}&type=write_off&page=1`)).text();
     const movementPage2 = await (await get(`/movements?q=HTTP-X-journal-page-${stamp}&type=write_off&page=2`)).text();
@@ -204,7 +238,7 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(movementPage1).toContain(`HTTP-X-journal-page-${stamp}-00`);
     expect(movementPage1).not.toContain(`HTTP-X-journal-page-${stamp}-12`);
     expect(movementPage2).toContain(`HTTP-X-journal-page-${stamp}-12`);
-    expect(movementPage1).toContain(`type=write_off&amp;page=2`);
+    expect(movementPage1).toContain(`type=write_off&page=2`);
 
     const transferFilter = await (await get(`/movements?q=HTTP-X-type-movement-${stamp}&type=transfer`)).text();
     expect(transferFilter).toContain('Знайдено: 1');
@@ -480,5 +514,175 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect((await post(`/orders/${order.order_id}/items/${product}/delete`)).status).toBe(302);
     expect(await db('supply_item').where({ order_id: order.order_id }).first()).toBeUndefined();
     expect(Number((await db('supply_order').where({ order_id: order.order_id }).first()).total_cost)).toBe(0);
+  });
+});
+
+describe('валідація вводу (інтеграційні)', () => {
+  let seq = 0;
+  const omit = (obj, key) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key));
+  const fixtures = async () => {
+    const n = ++seq;
+    return { supplier: await seedSupplier(`v${n}`), product: await seedProduct(`v${n}`), location: await seedLocation(`v${n}`) };
+  };
+  const orderCount = async (supplier) => Number((await db('supply_order').where({ supplier_id: supplier }).count('* as c').first()).c);
+  const itemFor = (f, overrides = {}) => ({ product_id: f.product, location_id: f.location, quantity: 2, unit_price: 5, batch_number: 'B1', ...overrides });
+  const withItems = (f, overrides = {}) => postJson('/orders/with-items', {
+    order_number: `HTTP-V-${stamp}-${++seq}`, supplier_id: f.supplier, items: [itemFor(f)], ...overrides,
+  });
+
+  test('POST /orders/with-items: некоректна структура позицій -> 400', async () => {
+    const f = await fixtures();
+    for (const items of [[null], 'abc', {}, [[1]], []]) {
+      const res = await withItems(f, { items });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: expect.any(String) });
+    }
+    expect(await orderCount(f.supplier)).toBe(0);
+  });
+
+  test('POST /orders/with-items: id, кількість і ціна поза int4/NUMERIC, булеві та масиви -> 400', async () => {
+    const f = await fixtures();
+    const cases = [
+      { items: [itemFor(f, { quantity: 2147483648 })] },
+      { items: [itemFor(f, { quantity: true })] },
+      { items: [itemFor(f, { quantity: [2] })] },
+      { items: [itemFor(f, { product_id: 2147483648 })] },
+      { items: [itemFor(f, { product_id: false })] },
+      { items: [itemFor(f, { location_id: 0 })] },
+      { items: [itemFor(f, { location_id: [1] })] },
+      { items: [itemFor(f, { unit_price: 100000000 })] },
+      { items: [itemFor(f, { unit_price: -1 })] },
+      { supplier_id: 2147483648 },
+      { supplier_id: [f.supplier] },
+    ];
+    for (const overrides of cases) expect((await withItems(f, overrides)).status).toBe(400);
+    expect(await orderCount(f.supplier)).toBe(0);
+  });
+
+  test('POST /orders/with-items: сума накладної поза NUMERIC(10,2) -> 400', async () => {
+    const f = await fixtures();
+    const res = await withItems(f, { items: [itemFor(f, { quantity: 2147483647, unit_price: 1 })] });
+    expect(res.status).toBe(400);
+    expect(await orderCount(f.supplier)).toBe(0);
+  });
+
+  test('POST /orders/with-items: неправильна дата придатності, задовгі номер і партія -> 400', async () => {
+    const f = await fixtures();
+    const cases = [
+      { items: [itemFor(f, { expiry_date: '2026-02-30' })] },
+      { items: [itemFor(f, { expiry_date: 'abc' })] },
+      { items: [itemFor(f, { batch_number: 'B'.repeat(51) })] },
+      { order_number: 'N'.repeat(51) },
+    ];
+    for (const overrides of cases) expect((await withItems(f, overrides)).status).toBe(400);
+    expect(await orderCount(f.supplier)).toBe(0);
+  });
+
+  test('POST /orders/with-items: коректні дані створюють накладну з сумою', async () => {
+    const f = await fixtures();
+    const res = await withItems(f, { items: [itemFor(f, { quantity: 3, unit_price: 2.5, expiry_date: '2030-01-31' })] });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(Number(body.total_cost)).toBe(7.5);
+    expect(body.items).toHaveLength(1);
+  });
+
+  test('POST /orders: відсутні поля, неправильна дата і задовгий номер -> 400 з поясненням', async () => {
+    const f = await fixtures();
+    const supplier = String(f.supplier);
+    const cases = [
+      [{ supplier_id: supplier }, 'Номер накладної обов’язковий.'],
+      [{ order_number: 'N'.repeat(51), supplier_id: supplier }, 'Номер накладної не може бути довшим за 50 символів.'],
+      [{ order_number: `HTTP-V-${stamp}-a` }, 'Постачальник має бути коректним ідентифікатором.'],
+      [{ order_number: `HTTP-V-${stamp}-b`, supplier_id: supplier, supply_date: 'не дата' }, 'Дата постачання має бути коректною датою.'],
+    ];
+    for (const [body, message] of cases) {
+      const res = await post('/orders', body);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(message);
+    }
+    expect(await orderCount(f.supplier)).toBe(0);
+  });
+
+  test('POST /orders/:id/items: відсутні поля і помилки БД -> 400 українською без сирого тексту', async () => {
+    const f = await fixtures();
+    const [order] = await db('supply_order').insert({ order_number: `HTTP-IF-${stamp}`, supplier_id: f.supplier, status: 'draft', total_cost: 0 }).returning('order_id');
+    const path = `/orders/${order.order_id}/items`;
+    const valid = { product_id: String(f.product), location_id: String(f.location), quantity: '2', unit_price: '5', batch_number: 'B1' };
+    const cases = [
+      [omit(valid, 'product_id'), 'Товар має бути коректним ідентифікатором.'],
+      [omit(valid, 'location_id'), 'Комірка має бути коректним ідентифікатором.'],
+      [omit(valid, 'batch_number'), 'Партія обов’язкова і не може бути довшою за 50 символів.'],
+      [{ ...valid, quantity: '2147483648' }, 'Кількість має бути цілим числом від 1 до 2147483647.'],
+      [{ ...valid, unit_price: '100000000' }, 'Ціна має бути числом від 0 до 99999999.99.'],
+      [{ ...valid, expiry_date: '2026-02-30' }, 'Термін придатності має бути датою у форматі РРРР-ММ-ДД.'],
+    ];
+    for (const [body, message] of cases) {
+      const res = await post(path, body);
+      const text = await res.text();
+      expect(res.status).toBe(400);
+      expect(text).toContain(message);
+      expect(text).not.toMatch(/invalid input|out of range|Cannot read|violates/);
+    }
+    expect((await post(path, valid)).status).toBe(302);
+    const duplicate = await post(path, valid);
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.text()).toContain('Цей товар вже є в накладній');
+  });
+
+  test.each([
+    ['GET', '/orders/abc'],
+    ['GET', '/orders/abc/items/new'],
+    ['GET', '/orders/2147483648/items/new'],
+    ['POST', '/orders/abc/receive'],
+    ['POST', '/orders/abc/cancel'],
+    ['POST', '/orders/abc/delete'],
+    ['POST', '/orders/0/items'],
+    ['POST', '/orders/1.5/items/abc/delete'],
+    ['POST', '/orders/1/items/2147483648/delete'],
+    ['GET', '/suppliers/abc/edit'],
+    ['POST', '/suppliers/abc'],
+    ['POST', '/suppliers/abc/delete'],
+    ['POST', '/suppliers/abc/soft-delete'],
+    ['POST', '/products/abc/delete'],
+  ])('%s %s з нечисловим або поза int4 id -> 404', async (method, path) => {
+    const res = method === 'GET' ? await get(path) : await post(path, supplierData(`HTTP-X-bad-${stamp}`));
+    expect(res.status).toBe(404);
+  });
+
+  test('списки з надто великим номером сторінки -> 400, а не 500', async () => {
+    for (const path of ['/products', '/orders', '/movements']) {
+      expect((await get(`${path}?page=1000000000000000000`)).status).toBe(400);
+    }
+    expect((await get('/products?page=99999')).status).toBe(200);
+  });
+
+  test('POST /suppliers: відсутні, нетекстові та задовгі поля -> 400 з формою', async () => {
+    const valid = supplierData(`HTTP-SV-${stamp}`);
+    const cases = [
+      [omit(valid, 'company_name'), 'Поле «Компанія» обов’язкове.'],
+      [{ ...valid, contact_person: '   ' }, 'Поле «Контактна особа» обов’язкове.'],
+      [{ ...valid, company_name: 'N'.repeat(101) }, 'Поле «Компанія» не може бути довшим за 100 символів.'],
+      [{ ...valid, address: 'A'.repeat(256) }, 'Поле «Адреса» не може бути довшим за 255 символів.'],
+      [{ ...valid, email: `${'e'.repeat(96)}@x.io` }, 'Поле «Email» не може бути довшим за 100 символів.'],
+      [{ ...valid, phone: '380000000000' }, 'Телефон має починатися з +'],
+    ];
+    for (const [body, message] of cases) {
+      const res = await post('/suppliers', body);
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(message);
+    }
+    const repeated = await fetch(base + '/suppliers', { method: 'POST', body: new URLSearchParams([...Object.entries(valid), ['company_name', 'second']]) });
+    expect(repeated.status).toBe(400);
+  });
+
+  test('POST /suppliers/:id: відсутня версія або задовге поле -> 400, версія не змінюється', async () => {
+    const supplier = await seedSupplier('svv');
+    const name = `HTTP-X-svv-${stamp}`;
+    expect((await post(`/suppliers/${supplier}`, supplierData(name))).status).toBe(400);
+    const res = await post(`/suppliers/${supplier}`, { ...supplierData(name), version: '1', address: 'A'.repeat(256) });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Поле «Адреса» не може бути довшим за 255 символів.');
+    expect(Number((await db('supplier').where({ supplier_id: supplier }).first()).version)).toBe(1);
   });
 });
