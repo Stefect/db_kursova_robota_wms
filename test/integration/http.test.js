@@ -120,6 +120,13 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect((await post(`/locations/${missingLocationId}`, locationData('HTTP-MISSING-LOC', '100'))).status).toBe(404);
   });
 
+  test('форма позиції для неіснуючої накладної -> 404, як у сусідніх маршрутах', async () => {
+    const maxOrderId = Number((await db('supply_order').max('order_id as max').first()).max || 0);
+    const missingOrderId = maxOrderId + 1;
+    expect((await get(`/orders/${missingOrderId}/items/new`)).status).toBe(404);
+    expect((await get(`/orders/${missingOrderId}`)).status).toBe(404);
+  });
+
   test.each(['/', '/products', '/suppliers', '/locations', '/orders', '/stock', '/movements', '/reports', '/orders/new', '/movements/new'])(
     'сторінка %s відкривається',
     async (path) => {
@@ -134,6 +141,33 @@ describe('HTTP-маршрути (інтеграційні)', () => {
 
   test('повторний параметр пошуку повертає 400', async () => {
     expect((await get('/stock?q=a&q=b')).status).toBe(400);
+  });
+
+  test('пошук сприймає % і _ та \\ буквально', async () => {
+    await seedProduct('lk%a');
+    await seedProduct('lkxa');
+    await seedProduct('lk_b');
+    await seedProduct('lkyb');
+    await seedProduct('lk\\c');
+    const search = async (q) => (await get(`/products?q=${encodeURIComponent(q)}`)).text();
+
+    const percentHtml = await search('HTTP-X-lk%');
+    expect(percentHtml).toContain('Знайдено: 1');
+    expect(percentHtml).toContain(`HTTP-X-lk%a-${stamp}`);
+    expect(percentHtml).not.toContain(`HTTP-X-lkxa-${stamp}`);
+
+    const underscoreHtml = await search('HTTP-X-lk_b');
+    expect(underscoreHtml).toContain('Знайдено: 1');
+    expect(underscoreHtml).toContain(`HTTP-X-lk_b-${stamp}`);
+    expect(underscoreHtml).not.toContain(`HTTP-X-lkyb-${stamp}`);
+
+    const backslashRes = await get(`/products?q=${encodeURIComponent('HTTP-X-lk\\')}`);
+    expect(backslashRes.status).toBe(200);
+    expect(await backslashRes.text()).toContain(`HTTP-X-lk\\c-${stamp}`);
+
+    const allPercent = await search('%');
+    expect(allPercent).toContain('Знайдено: 1');
+    expect(allPercent).toContain(`HTTP-X-lk%a-${stamp}`);
   });
 
   test('пошук і пагінація працюють для залишків та журналу рухів', async () => {
@@ -598,6 +632,8 @@ describe('валідація вводу (інтеграційні)', () => {
 
   test.each([
     ['GET', '/orders/abc'],
+    ['GET', '/orders/abc/items/new'],
+    ['GET', '/orders/2147483648/items/new'],
     ['POST', '/orders/abc/receive'],
     ['POST', '/orders/abc/cancel'],
     ['POST', '/orders/abc/delete'],

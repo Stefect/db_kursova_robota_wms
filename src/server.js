@@ -10,6 +10,7 @@ const { getSupplierRanking } = require('./queries/supplierRanking');
 const { getProductStockRanking } = require('./queries/productStockRanking');
 const { getStockList } = require('./queries/stock');
 const { getMovementList } = require('./queries/movements');
+const { containsPattern } = require('./queries/likePattern');
 const { validateProduct } = require('./validators/productValidator');
 const { validateSupplier, validateSupplierVersion } = require('./validators/supplierValidator');
 const { validateOrderForm, validateOrderItemInput } = require('./validators/orderValidator');
@@ -44,7 +45,7 @@ const lists = {
         .select('product_id', 'sku_code', 'name', 'unit', 'min_stock_level')
         .whereNull('deleted_at')
         .orderBy('sku_code');
-      if (q) query.where((b) => b.where('name', 'ilike', `%${q}%`).orWhere('sku_code', 'ilike', `%${q}%`));
+      if (q) query.where((b) => b.where('name', 'ilike', containsPattern(q)).orWhere('sku_code', 'ilike', containsPattern(q)));
       return query;
     },
     columns: [
@@ -66,7 +67,7 @@ const lists = {
         .select('supplier_id', 'company_name', 'contact_person', 'phone', 'email')
         .whereNull('deleted_at')
         .orderBy('company_name');
-      if (q) query.where((b) => b.where('company_name', 'ilike', `%${q}%`).orWhere('email', 'ilike', `%${q}%`));
+      if (q) query.where((b) => b.where('company_name', 'ilike', containsPattern(q)).orWhere('email', 'ilike', containsPattern(q)));
       return query;
     },
     columns: [
@@ -86,7 +87,7 @@ const lists = {
       const query = db('warehouse_location')
         .select('location_id', 'location_code', 'zone', 'shelf_number', 'max_capacity')
         .orderBy('location_code');
-      if (q) query.where((b) => b.where('location_code', 'ilike', `%${q}%`).orWhere('zone', 'ilike', `%${q}%`));
+      if (q) query.where((b) => b.where('location_code', 'ilike', containsPattern(q)).orWhere('zone', 'ilike', containsPattern(q)));
       return query;
     },
     columns: [
@@ -108,7 +109,7 @@ const lists = {
         .join('supplier as s', 's.supplier_id', 'o.supplier_id')
         .select('o.order_id', 'o.order_number', 's.company_name as supplier', 'o.supply_date', 'o.total_cost', 'o.status')
         .orderBy('o.order_id');
-      if (q) query.where((b) => b.where('o.order_number', 'ilike', `%${q}%`).orWhere('s.company_name', 'ilike', `%${q}%`));
+      if (q) query.where((b) => b.where('o.order_number', 'ilike', containsPattern(q)).orWhere('s.company_name', 'ilike', containsPattern(q)));
       return query;
     },
     columns: [
@@ -417,7 +418,10 @@ app.get('/orders/:id', async (req, res, next) => {
 });
 
 app.get('/orders/:id/items/new', async (req, res, next) => {
+  if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>');
   try {
+    const order = await db('supply_order').where({ order_id: req.params.id }).first('order_id');
+    if (!order) return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>');
     const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
     const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
     res.render('order_item_form', { error: null, values: {}, order_id: req.params.id, products, locations });
