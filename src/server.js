@@ -87,7 +87,7 @@ const lists = {
     action: { href: '/locations/new', label: '+ Нова комірка' },
     fetch: (q = '') => {
       const query = db('warehouse_location')
-        .select('location_id', 'location_code', 'zone', 'shelf_number', 'max_capacity')
+        .select('location_id', 'location_code', 'zone', 'shelf_number', 'cell_number', 'max_capacity')
         .orderBy('location_code');
       if (q) query.where((b) => b.where('location_code', 'ilike', containsPattern(q)).orWhere('zone', 'ilike', containsPattern(q)));
       return query;
@@ -97,6 +97,7 @@ const lists = {
       { key: 'location_code', label: 'Код' },
       { key: 'zone', label: 'Зона' },
       { key: 'shelf_number', label: 'Стелаж' },
+      { key: 'cell_number', label: 'Комірка' },
       { key: 'max_capacity', label: 'Місткість' },
     ],
   },

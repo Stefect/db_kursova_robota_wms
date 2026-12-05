@@ -22,6 +22,7 @@ function validateLocation(payload) {
   const location_code = text(payload.location_code, 'Код комірки');
   const zone = text(payload.zone, 'Зона');
   const shelf_number = text(payload.shelf_number, 'Стелаж');
+  const cell_number = text(payload.cell_number, 'Комірка');
   const rawCapacity = typeof payload.max_capacity === 'string' ? payload.max_capacity.trim() : payload.max_capacity;
   const max_capacity = Number(rawCapacity);
   const validIntegerInput = typeof rawCapacity === 'number'
@@ -36,7 +37,7 @@ function validateLocation(payload) {
     throw err;
   }
 
-  return { location_code, zone, shelf_number, max_capacity };
+  return { location_code, zone, shelf_number, cell_number, max_capacity };
 }
 
 module.exports = { validateLocation };

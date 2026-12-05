@@ -62,6 +62,7 @@ describe('Сервіси (інтеграційні)', () => {
       location_code: '',
       zone: 'Zone',
       shelf_number: 'Shelf',
+      cell_number: '1',
       max_capacity: 10,
     })).rejects.toMatchObject({ status: 400 });
   });
@@ -74,6 +75,7 @@ describe('Сервіси (інтеграційні)', () => {
       location_code: 'MISSING',
       zone: 'Zone',
       shelf_number: 'Shelf',
+      cell_number: '1',
       max_capacity: 10,
     })).rejects.toMatchObject({ status: 404 });
   });
@@ -88,6 +90,7 @@ describe('Сервіси (інтеграційні)', () => {
       location_code: 'SVC-LOC-update-capacity',
       zone: 'SvcZone update-capacity',
       shelf_number: 'SvcShelf update-capacity',
+      cell_number: '1',
       max_capacity: 9,
     })).rejects.toMatchObject({ status: 409 });
   });
