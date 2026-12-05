@@ -781,3 +781,124 @@ describe('відмови БД і внутрішні помилки (інтегр
     expect(trx.rollback).toHaveBeenCalled();
   });
 });
+
+describe('накладна з позиціями через форму (інтеграційні)', () => {
+  const formFields = ['product_id', 'location_id', 'quantity', 'unit_price', 'batch_number', 'expiry_date'];
+  const postWithItems = (fields, rows) => fetch(base + '/orders/new-with-items', {
+    method: 'POST',
+    body: new URLSearchParams([...Object.entries(fields), ...rows.flatMap((row) => formFields.map((field) => [field, row[field] ?? '']))]),
+    redirect: 'manual',
+  });
+  const rowFor = (product, location, overrides = {}) => ({
+    product_id: String(product), location_id: String(location), quantity: '2', unit_price: '5', batch_number: 'B-NWI', ...overrides,
+  });
+  const emptyRow = {};
+  const orderNumber = (tag) => `HTTP-NWI-${tag}-${stamp}`;
+
+  test('сторінка накладних містить кнопку «Накладна з позиціями»', async () => {
+    expect(await (await get('/orders')).text()).toContain('href="/orders/new-with-items">Накладна з позиціями</a>');
+  });
+
+  test('форма відкривається і показує лише активних постачальників і товари', async () => {
+    await seedSupplier('nwiformact');
+    await seedSupplier('nwiformdel', true);
+    await seedProduct('nwiformp');
+    const deletedProduct = await seedProduct('nwiformdp');
+    await db('product').where({ product_id: deletedProduct }).update({ deleted_at: db.fn.now() });
+    const res = await get('/orders/new-with-items');
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain(`HTTP-X-nwiformact-${stamp}`);
+    expect(html).not.toContain(`HTTP-X-nwiformdel-${stamp}`);
+    expect(html).toContain(`HTTP-X-nwiformp-${stamp}`);
+    expect(html).not.toContain(`HTTP-X-nwiformdp-${stamp}`);
+    expect(html.split('name="batch_number"').length - 1).toBe(3);
+  });
+
+  test('успішне створення: два заповнені рядки і один порожній -> 302 на накладну', async () => {
+    const supplier = await seedSupplier('nwiok');
+    const first = await seedProduct('nwiok1');
+    const second = await seedProduct('nwiok2');
+    const location = await seedLocation('nwiok');
+    const number = orderNumber('ok');
+    const res = await postWithItems({ order_number: number, supplier_id: String(supplier) }, [
+      rowFor(first, location, { quantity: '2', unit_price: '5' }),
+      emptyRow,
+      rowFor(second, location, { quantity: '3', unit_price: '2.5', expiry_date: '2030-01-31' }),
+    ]);
+    expect(res.status).toBe(302);
+    const order = await db('supply_order').where({ order_number: number }).first();
+    expect(res.headers.get('location')).toBe(`/orders/${order.order_id}`);
+    expect(Number(order.total_cost)).toBe(17.5);
+    expect(await db('supply_item').where({ order_id: order.order_id })).toHaveLength(2);
+  });
+
+  test('жодного заповненого рядка -> 400, накладна не створюється', async () => {
+    const supplier = await seedSupplier('nwinone');
+    const number = orderNumber('none');
+    const res = await postWithItems({ order_number: number, supplier_id: String(supplier) }, [emptyRow, emptyRow, emptyRow]);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Потрібна хоча б одна позиція.');
+    expect(await db('supply_order').where({ order_number: number }).first()).toBeUndefined();
+  });
+
+  test('частково заповнений рядок -> 400 з номером рядка, збережені значення', async () => {
+    const supplier = await seedSupplier('nwipart');
+    const product = await seedProduct('nwipart');
+    const location = await seedLocation('nwipart');
+    const number = orderNumber('part');
+    const res = await postWithItems({ order_number: number, supplier_id: String(supplier) }, [
+      emptyRow,
+      rowFor(product, location),
+      { product_id: String(product), quantity: '4' },
+    ]);
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain('Позиція 3: заповніть товар');
+    expect(html).not.toContain('Позиція 2: заповніть');
+    expect(html).toContain(`value="${number}"`);
+    expect(html).toContain('value="4"');
+    expect(await db('supply_order').where({ order_number: number }).first()).toBeUndefined();
+  });
+
+  test('помилка валідатора у третьому рядку вказує номер 3, а не індекс 2', async () => {
+    const supplier = await seedSupplier('nwiidx');
+    const product = await seedProduct('nwiidx');
+    const location = await seedLocation('nwiidx');
+    const res = await postWithItems({ order_number: orderNumber('idx'), supplier_id: String(supplier) }, [
+      emptyRow,
+      rowFor(product, location),
+      rowFor(product, location, { quantity: '0' }),
+    ]);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Позиція 3: Кількість має бути');
+  });
+
+  test('дубль номера -> 409, введені значення збережено, нових записів немає', async () => {
+    const supplier = await seedSupplier('nwidup');
+    const product = await seedProduct('nwidup');
+    const location = await seedLocation('nwidup');
+    const number = orderNumber('dup');
+    await db('supply_order').insert({ order_number: number, supplier_id: supplier, status: 'draft', total_cost: 0 });
+    const res = await postWithItems({ order_number: number, supplier_id: String(supplier) }, [rowFor(product, location, { batch_number: 'B-KEEP' }), emptyRow]);
+    expect(res.status).toBe(409);
+    const html = await res.text();
+    expect(html).toContain('Накладна з таким номером уже існує');
+    expect(html).toContain(`value="${number}"`);
+    expect(html).toContain('value="B-KEEP"');
+    expect(html).toContain(`value="${product}" selected`);
+    expect(Number((await db('supply_order').where({ supplier_id: supplier }).count('* as c').first()).c)).toBe(1);
+  });
+
+  test('деактивований товар -> 400, накладна не створюється', async () => {
+    const supplier = await seedSupplier('nwidel');
+    const product = await seedProduct('nwidel');
+    const location = await seedLocation('nwidel');
+    await db('product').where({ product_id: product }).update({ deleted_at: db.fn.now() });
+    const number = orderNumber('del');
+    const res = await postWithItems({ order_number: number, supplier_id: String(supplier) }, [rowFor(product, location)]);
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Один із товарів не існує або деактивований.');
+    expect(await db('supply_order').where({ order_number: number }).first()).toBeUndefined();
+  });
+});
