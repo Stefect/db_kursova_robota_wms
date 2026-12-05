@@ -1,14 +1,10 @@
 const { db } = require('../db');
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
+const { httpError } = require('../errors');
+const { MAX_INTEGER } = require('../constants');
 
 async function softDeleteProduct(productId) {
   const id = Number(productId);
-  if (!/^[1-9]\d*$/.test(String(productId)) || !Number.isInteger(id) || id > 2147483647) {
+  if (!/^[1-9]\d*$/.test(String(productId)) || !Number.isInteger(id) || id > MAX_INTEGER) {
     throw httpError(409, 'Товар не знайдено або вже деактивовано.');
   }
 

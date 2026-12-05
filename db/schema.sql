@@ -1,8 +1,3 @@
--- =====================================================================
--- Logistics WMS: схема PostgreSQL 
--- Виконувати в базі logistics. Скрипт видаляє і створює об'єкти заново.
--- =====================================================================
-
 DROP MATERIALIZED VIEW IF EXISTS mv_product_stock_summary;
 DROP TABLE IF EXISTS inventory_movement;
 DROP TABLE IF EXISTS inventory_stock;

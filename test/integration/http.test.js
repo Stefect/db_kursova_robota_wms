@@ -686,3 +686,69 @@ describe('валідація вводу (інтеграційні)', () => {
     expect(Number((await db('supplier').where({ supplier_id: supplier }).first()).version)).toBe(1);
   });
 });
+
+describe('відмови БД і внутрішні помилки (інтеграційні)', () => {
+  const send = (path, body = {}) => fetch(base + path, {
+    method: 'POST', body: new URLSearchParams(body), redirect: 'manual', signal: AbortSignal.timeout(3000),
+  });
+  const failingTrx = () => Object.assign(jest.fn(() => { throw new Error('збій запиту'); }), {
+    rollback: jest.fn(() => Promise.reject(new Error('rollback недоступний'))),
+  });
+  const itemBody = { product_id: '1', location_id: '1', quantity: '1', unit_price: '1', batch_number: 'B1' };
+
+  beforeEach(() => {
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test.each([
+    ['/orders', { order_number: `HTTP-E-${stamp}`, supplier_id: '1' }],
+    ['/orders/1/items', itemBody],
+    ['/orders/1/items/1/delete', {}],
+    ['/orders/1/delete', {}],
+    ['/movements', { movement_type: 'write_off', product_id: '1', from_location_id: '1', quantity: '1', created_by: 'тест' }],
+  ])('POST %s при недоступній БД -> 500, а не зависання', async (path, body) => {
+    jest.spyOn(db.client, 'acquireConnection').mockRejectedValue(new Error('база недоступна'));
+    expect((await send(path, body)).status).toBe(500);
+  });
+
+  test('POST /movements JSON при недоступній БД -> 500, а не зависання', async () => {
+    jest.spyOn(db.client, 'acquireConnection').mockRejectedValue(new Error('база недоступна'));
+    const res = await fetch(base + '/movements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ movement_type: 'write_off', product_id: 1, from_location_id: 1, quantity: 1, created_by: 'тест' }),
+      signal: AbortSignal.timeout(3000),
+    });
+    expect(res.status).toBe(500);
+  });
+
+  test('POST /orders: внутрішня помилка без status -> 500, а не 400', async () => {
+    jest.spyOn(db.client, 'transaction').mockRejectedValueOnce(new Error('збій'));
+    expect((await send('/orders', { order_number: `HTTP-E-${stamp}`, supplier_id: '1' })).status).toBe(500);
+  });
+
+  test('POST /orders: повтор номера накладної -> 400 з повідомленням', async () => {
+    jest.spyOn(db.client, 'transaction').mockRejectedValueOnce(Object.assign(new Error('duplicate'), { code: '23505' }));
+    const res = await send('/orders', { order_number: `HTTP-E-${stamp}`, supplier_id: '1' });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('Накладна з таким номером вже існує');
+  });
+
+  test.each([
+    ['/orders/1/items', itemBody],
+    ['/orders/1/items/1/delete', {}],
+    ['/orders/1/delete', {}],
+  ])('POST %s: збій запиту і відмова rollback -> 500', async (path, body) => {
+    const trx = failingTrx();
+    jest.spyOn(db.client, 'transaction').mockImplementationOnce((resolve) => {
+      resolve(trx);
+      return Promise.resolve();
+    });
+    expect((await send(path, body)).status).toBe(500);
+    expect(trx.rollback).toHaveBeenCalled();
+  });
+});
