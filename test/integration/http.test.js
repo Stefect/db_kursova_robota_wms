@@ -299,6 +299,20 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(summary).toContain(`<td>${emptyCode}</td><td>${emptyCode}</td><td>0</td><td>0</td>`);
   });
 
+  test('список залишків: один товар у кількох комірках сортується за кодом комірки', async () => {
+    const product = await seedProduct('sortp');
+    const later = await seedLocation('sortz');
+    const earlier = await seedLocation('sorta');
+    await db('inventory_stock').insert([
+      { product_id: product, location_id: later, quantity: 3 },
+      { product_id: product, location_id: earlier, quantity: 4 },
+    ]);
+
+    const html = await (await get(`/stock?q=HTTP-X-sortp-${stamp}`)).text();
+    expect(html.indexOf(`HTTP-X-sorta-${stamp}`)).toBeGreaterThan(-1);
+    expect(html.indexOf(`HTTP-X-sorta-${stamp}`)).toBeLessThan(html.indexOf(`HTTP-X-sortz-${stamp}`));
+  });
+
   test('звіт постачальників понад 30000 враховує лише отримані накладні', async () => {
     const unreceivedSupplier = await seedSupplier('thresholdunreceived');
     const receivedSupplier = await seedSupplier('thresholdreceived');
@@ -674,6 +688,8 @@ describe('валідація вводу (інтеграційні)', () => {
     ['POST', '/suppliers/abc/delete'],
     ['POST', '/suppliers/abc/soft-delete'],
     ['POST', '/products/abc/delete'],
+    ['POST', '/products/abc/soft-delete'],
+    ['POST', '/products/2147483648/soft-delete'],
   ])('%s %s з нечисловим або поза int4 id -> 404', async (method, path) => {
     const res = method === 'GET' ? await get(path) : await post(path, supplierData(`HTTP-X-bad-${stamp}`));
     expect(res.status).toBe(404);

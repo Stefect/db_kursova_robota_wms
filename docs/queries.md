@@ -311,24 +311,24 @@ FROM "inventory_stock" AS "st"
 INNER JOIN "product" AS "p" ON "p"."product_id" = "st"."product_id"
 INNER JOIN "warehouse_location" AS "l" ON "l"."location_id" = "st"."location_id"
 WHERE "st"."quantity" > 0
-ORDER BY "p"."sku_code" ASC;
+ORDER BY "p"."sku_code" ASC, "l"."location_code" ASC;
 ```
 
 Пояснення:
 - Список не показує рядки з нульовою кількістю (`WHERE st.quantity > 0`).
-- Сортування лише за артикулом; порядок комірок усередині одного товару не визначено.
+- Сортування за артикулом, далі за кодом комірки.
 - У вебзастосунку (`/stock`) доступний пошук за артикулом, назвою товару або кодом комірки та посторінковий перегляд (по 12 рядків).
 
 Приклад виводу:
 | sku_code | name | location_code | quantity |
 |---|---|---|---|
-| SKU-PATCH-1M | Патчкорд UTP 1м | LOC-C-1 | 45 |
 | SKU-PATCH-1M | Патчкорд UTP 1м | LOC-B-1 | 450 |
+| SKU-PATCH-1M | Патчкорд UTP 1м | LOC-C-1 | 45 |
 | SKU-RJ45-100 | Конектори RJ-45 | LOC-A-1 | 10 |
 | SKU-RJ45-100 | Конектори RJ-45 | LOC-A-2 | 90 |
 | SKU-ROUTER-AC | Маршрутизатор Wi-Fi AC1200 | LOC-D-1 | 10 |
-| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | LOC-D-1 | 15 |
 | SKU-SWITCH-8P | Комутатор 8 портів Gigabit | LOC-A-2 | 5 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | LOC-D-1 | 15 |
 | SKU-UTP-5E | Кабель вита пара UTP Cat5e | LOC-A-1 | 10 |
 | SKU-UTP-5E | Кабель вита пара UTP Cat5e | LOC-B-1 | 20 |
 

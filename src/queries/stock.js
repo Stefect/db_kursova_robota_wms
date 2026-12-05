@@ -6,7 +6,8 @@ function getStockList(db, q = '') {
     .join('warehouse_location as l', 'l.location_id', 'st.location_id')
     .select('p.sku_code', 'p.name', 'l.location_code', 'st.quantity')
     .where('st.quantity', '>', 0)
-    .orderBy('p.sku_code', 'l.location_code');
+    .orderBy('p.sku_code')
+    .orderBy('l.location_code');
   if (q) query.where((b) => b.where('p.sku_code', 'ilike', containsPattern(q)).orWhere('p.name', 'ilike', containsPattern(q)).orWhere('l.location_code', 'ilike', containsPattern(q)));
   return query;
 }

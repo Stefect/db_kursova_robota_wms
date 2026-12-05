@@ -350,6 +350,7 @@ app.post('/products/:id/delete', async (req, res, next) => {
 });
 
 app.post('/products/:id/soft-delete', async (req, res, next) => {
+  if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено');
   try {
     await productService.softDeleteProduct(req.params.id);
     res.redirect('/products');
