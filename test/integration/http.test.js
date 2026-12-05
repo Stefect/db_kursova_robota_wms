@@ -14,7 +14,8 @@ const supplierData = (name) => ({
   company_name: name, contact_person: 'Contact', phone: '+380000000000', email: `${name}@example.com`, address: 'Address',
 });
 const productData = (sku) => ({ sku_code: sku, name: sku, unit: 'piece', min_stock_level: '0' });
-const locationData = (code, cap = '100') => ({ location_code: code, zone: code, shelf_number: code, max_capacity: cap });
+const locationData = (code, cap = '100') => ({ location_code: code, zone: code, shelf_number: code, cell_number: '1', max_capacity: cap });
+const cellData = (code, zone, cell, shelf = 'S1') => ({ location_code: code, zone, shelf_number: shelf, cell_number: cell, max_capacity: '100' });
 const postJson = (path, body) => fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
 const extra = { supplierIds: [], productIds: [], locationIds: [] };
@@ -503,6 +504,34 @@ describe('HTTP-маршрути (інтеграційні)', () => {
     expect(row('rnkd')).toBeUndefined();
     expect(row('rnke')).toMatchObject({ total_qty: 0 });
     expect(row('rnke').rnk).toBeGreaterThan(row('rnka').rnk);
+  });
+
+  test('комірка: номер обов’язковий, до 50 символів; різні комірки на стелажі дозволені; повна адреса -> 400/409', async () => {
+    const zone = `HTTP-X-cell-${stamp}`;
+    const cellCodes = { a: `HTTP-X-cell-A-${stamp}`, b: `HTTP-X-cell-B-${stamp}`, c: `HTTP-X-cell-C-${stamp}` };
+    const withoutCell = cellData(cellCodes.a, zone, '1');
+    delete withoutCell.cell_number;
+    expect((await post('/locations', withoutCell)).status).toBe(400);
+    expect((await post('/locations', cellData(cellCodes.a, zone, '   '))).status).toBe(400);
+    expect((await post('/locations', cellData(cellCodes.a, zone, 'C'.repeat(51)))).status).toBe(400);
+    expect(await db('warehouse_location').where({ zone }).first()).toBeUndefined();
+
+    expect((await post('/locations', cellData(cellCodes.a, zone, '1'))).status).toBe(302);
+    expect((await post('/locations', cellData(cellCodes.b, zone, '2'))).status).toBe(302);
+    const created = await db('warehouse_location').where({ zone }).select('location_id', 'location_code', 'cell_number');
+    extra.locationIds.push(...created.map((row) => row.location_id));
+    expect(created.map((row) => row.cell_number).sort()).toEqual(['1', '2']);
+
+    const duplicate = await post('/locations', cellData(cellCodes.c, zone, '1'));
+    expect(duplicate.status).toBe(400);
+    expect(await duplicate.text()).toContain('адресою (зона, стелаж, комірка) вже існує');
+
+    const cellB = created.find((row) => row.location_code === cellCodes.b);
+    const toDuplicate = await post(`/locations/${cellB.location_id}`, cellData(cellCodes.b, zone, '1'));
+    expect(toDuplicate.status).toBe(409);
+    expect((await db('warehouse_location').where({ location_id: cellB.location_id }).first()).cell_number).toBe('2');
+    expect((await post(`/locations/${cellB.location_id}`, cellData(cellCodes.b, zone, '3'))).status).toBe(302);
+    expect((await db('warehouse_location').where({ location_id: cellB.location_id }).first()).cell_number).toBe('3');
   });
 
   test('POST /orders/:id/items/:productId/delete: видалення останньої позиції -> total_cost 0', async () => {

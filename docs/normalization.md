@@ -4,15 +4,16 @@
 
 Припустимо, що всі дані зберігалися в одній таблиці `supply_full`:
 
-| order_number | supply_date | status | supplier_name | supplier_email | supplier_phone | supplier_address | product_sku | product_name | unit | min_stock_level | location_code | zone | shelf_number | max_capacity | qty | unit_price | batch_number | expiry_date |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| order_number | supply_date | status | supplier_name | supplier_email | supplier_phone | supplier_address | product_sku | product_name | unit | min_stock_level | location_code | zone | shelf_number | cell_number | max_capacity | qty | unit_price | batch_number | expiry_date |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 
 ## 2. Функціональні залежності
 
 - `order_number -> supply_date, status, supplier_name, supplier_email`
 - `supplier_email -> supplier_name, supplier_phone, supplier_address`
 - `product_sku -> product_name, unit, min_stock_level`
-- `location_code -> zone, shelf_number, max_capacity`
+- `location_code -> zone, shelf_number, cell_number, max_capacity`
+- `(zone, shelf_number, cell_number) -> location_code, max_capacity` (адреса комірки є другим потенційним ключем)
 - `(order_number, product_sku) -> location_code, qty, unit_price, batch_number, expiry_date`
 
 ## 3. Перевірка нормальних форм

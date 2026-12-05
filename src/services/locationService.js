@@ -16,7 +16,7 @@ async function createLocation(payload) {
   try {
     await db('warehouse_location').insert(location);
   } catch (err) {
-    if (err.code === '23505') throw httpError(400, 'Комірка з таким кодом або (зона, стелаж) вже існує');
+    if (err.code === '23505') throw httpError(400, 'Комірка з таким кодом або адресою (зона, стелаж, комірка) вже існує');
     if (err.code === '23514') throw httpError(400, 'Місткість має бути > 0');
     throw err;
   }
@@ -53,7 +53,7 @@ async function updateLocation(locationId, payload) {
       return updated;
     });
   } catch (err) {
-    if (err.code === '23505') throw httpError(409, 'Комірка з таким кодом або (зона, стелаж) вже існує');
+    if (err.code === '23505') throw httpError(409, 'Комірка з таким кодом або адресою (зона, стелаж, комірка) вже існує');
     throw err;
   }
 }

@@ -10,14 +10,15 @@ const products = [
 ];
 
 const locations = [
-  { location_code: 'LOC-A-1', zone: 'Зона А', shelf_number: 'Стелаж 1', max_capacity: 500 },
-  { location_code: 'LOC-B-1', zone: 'Зона Б', shelf_number: 'Стелаж 1', max_capacity: 2000 },
+  { location_code: 'LOC-A-1', zone: 'Зона А', shelf_number: 'Стелаж 1', cell_number: '1', max_capacity: 500 },
+  { location_code: 'LOC-A-2', zone: 'Зона А', shelf_number: 'Стелаж 1', cell_number: '2', max_capacity: 500 },
+  { location_code: 'LOC-B-1', zone: 'Зона Б', shelf_number: 'Стелаж 1', cell_number: '1', max_capacity: 2000 },
 ];
 
 exports.seed = async function (knex) {
   await knex('supplier').insert(suppliers).onConflict('email').ignore();
   await knex('product').insert(products).onConflict('sku_code').ignore();
-  await knex('warehouse_location').insert(locations).onConflict('location_code').ignore();
+  await knex('warehouse_location').insert(locations).onConflict().ignore();
 
   const p = await knex('product').whereIn('sku_code', products.map((x) => x.sku_code)).select('product_id', 'sku_code');
   const l = await knex('warehouse_location').whereIn('location_code', locations.map((x) => x.location_code)).select('location_id', 'location_code');
