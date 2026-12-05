@@ -1,15 +1,11 @@
 const { db } = require('../db');
 const { validateLocation } = require('../validators/locationValidator');
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
+const { httpError } = require('../errors');
+const { MAX_INTEGER } = require('../constants');
 
 function getLocationId(locationId) {
   const id = Number(locationId);
-  if (!/^[1-9]\d*$/.test(String(locationId)) || !Number.isInteger(id) || id > 2147483647) {
+  if (!/^[1-9]\d*$/.test(String(locationId)) || !Number.isInteger(id) || id > MAX_INTEGER) {
     throw httpError(404, 'Комірку не знайдено.');
   }
   return id;

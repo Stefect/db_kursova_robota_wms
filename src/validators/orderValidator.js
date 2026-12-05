@@ -1,4 +1,4 @@
-const MAX_INTEGER = 2147483647;
+const { MAX_INTEGER } = require('../constants');
 const MAX_MONEY_CENTS = 9999999999;
 const INTEGER_TEXT = /^\s*[+-]?\d+\s*$/;
 const MONEY_TEXT = /^\s*\d+(\.\d+)?\s*$/;
@@ -72,7 +72,7 @@ const validateItem = (item, prefix, errors, defaultBatch) => {
 
   if (product_id === null) errors.push(`${prefix}Товар має бути коректним ідентифікатором.`);
   if (location_id === null) errors.push(`${prefix}Комірка має бути коректним ідентифікатором.`);
-  if (quantity === null) errors.push(`${prefix}Кількість має бути цілим числом від 1 до 2147483647.`);
+  if (quantity === null) errors.push(`${prefix}Кількість має бути цілим числом від 1 до ${MAX_INTEGER}.`);
   if (cents === null) errors.push(`${prefix}Ціна має бути числом від 0 до 99999999.99.`);
   if (!batch_number || [...batch_number].length > 50) errors.push(`${prefix}Партія обов’язкова і не може бути довшою за 50 символів.`);
   if (!expiryValid) errors.push(`${prefix}Термін придатності має бути датою у форматі РРРР-ММ-ДД.`);

@@ -1,4 +1,4 @@
-const MAX_INTEGER = 2147483647;
+const { MAX_INTEGER } = require('../constants');
 
 function validateMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by }) {
   const errors = [];

@@ -1,4 +1,4 @@
-const MAX_INTEGER = 2147483647;
+const { MAX_INTEGER } = require('../constants');
 const units = new Set(['piece', 'kg', 'liter', 'box', 'pallet']);
 
 function validateProduct(payload) {
@@ -36,7 +36,7 @@ function validateProduct(payload) {
     || typeof minStockText === 'number'
     || (typeof minStockText === 'string' && /^[+-]?\d+$/.test(minStockText));
   if (!validIntegerInput || !Number.isInteger(min_stock_level) || min_stock_level < 0 || min_stock_level > MAX_INTEGER) {
-    errors.push('Мінімальний залишок має бути цілим числом від 0 до 2147483647.');
+    errors.push(`Мінімальний залишок має бути цілим числом від 0 до ${MAX_INTEGER}.`);
   }
 
   if (errors.length) {

@@ -1,11 +1,6 @@
 const { db } = require('../db');
 const { validateMovement } = require('../validators/movementValidator');
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
+const { httpError } = require('../errors');
 
 async function createMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by }) {
   validateMovement({ movement_type, product_id, from_location_id, to_location_id, quantity, reason, created_by });

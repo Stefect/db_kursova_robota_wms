@@ -1,10 +1,5 @@
 const { db } = require('../db');
-
-function httpError(status, message) {
-  const err = new Error(message);
-  err.status = status;
-  return err;
-}
+const { httpError } = require('../errors');
 
 async function cancelOrder(orderId) {
   const affected = await db('supply_order')
@@ -22,9 +17,7 @@ async function receiveOrder(orderId) {
       .returning('order_id');
     if (!updated || updated.length === 0) {
       await trx.rollback();
-      const err = new Error('Накладна не в статусі «чернетка» або не існує.');
-      err.status = 400;
-      throw err;
+      throw httpError(400, 'Накладна не в статусі «чернетка» або не існує.');
     }
 
     const items = await trx('supply_item')
@@ -32,9 +25,7 @@ async function receiveOrder(orderId) {
       .select('product_id', 'location_id', 'quantity');
     if (items.length === 0) {
       await trx.rollback();
-      const err = new Error('Накладна без позицій не може бути оприбуткована.');
-      err.status = 400;
-      throw err;
+      throw httpError(400, 'Накладна без позицій не може бути оприбуткована.');
     }
 
     const planned = {};
@@ -50,9 +41,7 @@ async function receiveOrder(orderId) {
       const used = Number(usedRow?.used || 0);
       if (used + addQty > loc.max_capacity) {
         await trx.rollback();
-        const err = new Error(`Перевищено місткість комірки (завантажено ${used} з ${loc.max_capacity}).`);
-        err.status = 400;
-        throw err;
+        throw httpError(400, `Перевищено місткість комірки (завантажено ${used} з ${loc.max_capacity}).`);
       }
     }
 

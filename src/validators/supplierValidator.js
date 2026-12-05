@@ -1,4 +1,4 @@
-const MAX_INTEGER = 2147483647;
+const { MAX_INTEGER } = require('../constants');
 
 const fields = [
   { key: 'company_name', label: 'Компанія', maxLength: 100 },

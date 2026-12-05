@@ -14,9 +14,14 @@ const { containsPattern } = require('./queries/likePattern');
 const { validateProduct } = require('./validators/productValidator');
 const { validateSupplier, validateSupplierVersion } = require('./validators/supplierValidator');
 const { validateOrderForm, validateOrderItemInput } = require('./validators/orderValidator');
+const { MAX_INTEGER } = require('./constants');
 
 const app = express();
-const isValidDatabaseId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= 2147483647;
+const isValidDatabaseId = (id) => /^[1-9]\d*$/.test(id) && Number(id) <= MAX_INTEGER;
+const rollbackQuietly = async (trx) => {
+  if (!trx) return;
+  try { await trx.rollback(); } catch (err) { console.error(err); }
+};
 const supplierErrors = { '23505': 'Постачальник з таким email вже існує', '23514': 'Телефон має починатися з +' };
 const orderItemErrors = {
   '22001': 'Одне із значень задовге.',
@@ -39,7 +44,6 @@ const lists = {
   products: {
     title: 'Товари',
     editBase: '/products',
-    searchColumn: 'name',
     fetch: (q = '') => {
       const query = db('product')
         .select('product_id', 'sku_code', 'name', 'unit', 'min_stock_level')
@@ -61,7 +65,6 @@ const lists = {
     title: 'Постачальники',
     editBase: '/suppliers',
     action: { href: '/suppliers/new', label: '+ Новий постачальник' },
-    searchColumn: 'company_name',
     fetch: (q = '') => {
       const query = db('supplier')
         .select('supplier_id', 'company_name', 'contact_person', 'phone', 'email')
@@ -82,7 +85,6 @@ const lists = {
     title: 'Комірки складу',
     editBase: '/locations',
     action: { href: '/locations/new', label: '+ Нова комірка' },
-    searchColumn: 'location_code',
     fetch: (q = '') => {
       const query = db('warehouse_location')
         .select('location_id', 'location_code', 'zone', 'shelf_number', 'max_capacity')
@@ -103,7 +105,6 @@ const lists = {
     action: { href: '/orders/new', label: 'Нова накладна' },
     viewBase: '/orders',
     viewKey: 'order_id',
-    searchColumn: 'order_number',
     fetch: (q = '') => {
       const query = db('supply_order as o')
         .join('supplier as s', 's.supplier_id', 'o.supplier_id')
@@ -122,7 +123,6 @@ const lists = {
   },
   stock: {
     title: 'Залишки по комірках',
-    searchColumn: 'sku_code',
     fetch: (q = '') => getStockList(db, q),
     columns: [
       { key: 'sku_code', label: 'Артикул' },
@@ -133,7 +133,6 @@ const lists = {
   },
   movements: {
     title: 'Журнал переміщень і списань',
-    searchColumn: 'sku_code',
     typeFilter: [
       { value: 'transfer', label: 'Переміщення' },
       { value: 'write_off', label: 'Списання' },
@@ -183,7 +182,7 @@ app.get('/:name(products|suppliers|locations|orders|stock|movements)', async (re
       return res.status(400).send('Некоректний тип руху.');
     }
     const requestedPage = parseInt(req.query.page, 10) || 1;
-    if (requestedPage > 2147483647) return res.status(400).send('Некоректний номер сторінки.');
+    if (requestedPage > MAX_INTEGER) return res.status(400).send('Некоректний номер сторінки.');
     const page = Math.max(1, requestedPage);
     const pageSize = 12;
     const base = cfg.fetch(q, movementType);
@@ -391,10 +390,12 @@ app.post('/orders', async (req, res, next) => {
     });
     res.redirect('/orders');
   } catch (err) {
-    const suppliers = await db('supplier').select('supplier_id', 'company_name').whereNull('deleted_at').orderBy('company_name');
-    const error = err.code === '23505' ? 'Накладна з таким номером вже існує' : err.status ? err.message : 'Не вдалося створити накладну.';
-    if (!err.status && err.code !== '23505') console.error(err);
-    res.status(400).render('order_form', { error, values: req.body, suppliers });
+    const knownError = err.code === '23505' ? 'Накладна з таким номером вже існує' : err.status ? err.message : null;
+    if (!knownError && err.code !== '23503') return next(err);
+    try {
+      const suppliers = await db('supplier').select('supplier_id', 'company_name').whereNull('deleted_at').orderBy('company_name');
+      res.status(400).render('order_form', { error: knownError || 'Не вдалося створити накладну.', values: req.body, suppliers });
+    } catch (renderErr) { next(renderErr); }
   }
 });
 
@@ -430,8 +431,9 @@ app.get('/orders/:id/items/new', async (req, res, next) => {
 
 app.post('/orders/:id/items', async (req, res, next) => {
   if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>');
-  const trx = await db.transaction();
+  let trx;
   try {
+    trx = await db.transaction();
     const item = validateOrderItemInput(req.body);
     const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').forUpdate().first();
     if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
@@ -445,12 +447,14 @@ app.post('/orders/:id/items', async (req, res, next) => {
     await trx.commit();
     res.redirect('/orders/' + req.params.id);
   } catch (err) {
-    try { await trx.rollback(); } catch (rollbackErr) { console.error(rollbackErr); }
+    await rollbackQuietly(trx);
     const error = err.status ? err.message : orderItemErrors[err.code];
     if (!error) return next(err);
-    const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
-    const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
-    res.status(err.status || 400).render('order_item_form', { error, values: req.body, order_id: req.params.id, products, locations });
+    try {
+      const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
+      const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
+      res.status(err.status || 400).render('order_item_form', { error, values: req.body, order_id: req.params.id, products, locations });
+    } catch (renderErr) { next(renderErr); }
   }
 });
 
@@ -478,8 +482,9 @@ app.post('/orders/:id/cancel', async (req, res, next) => {
 
 app.post('/orders/:id/items/:productId/delete', async (req, res, next) => {
   if (!isValidDatabaseId(req.params.id) || !isValidDatabaseId(req.params.productId)) return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>');
-  const trx = await db.transaction();
+  let trx;
   try {
+    trx = await db.transaction();
     const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').forUpdate().first();
     if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
     if (o.status !== 'draft') { await trx.rollback(); return res.status(400).send('Видаляти позиції можна лише з чернетки. <a href="/orders">Назад</a>'); }
@@ -490,15 +495,16 @@ app.post('/orders/:id/items/:productId/delete', async (req, res, next) => {
     await trx.commit();
     res.redirect('/orders/' + req.params.id);
   } catch (err) {
-    await trx.rollback();
+    await rollbackQuietly(trx);
     next(err);
   }
 });
 
 app.post('/orders/:id/delete', async (req, res, next) => {
   if (!isValidDatabaseId(req.params.id)) return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>');
-  const trx = await db.transaction();
+  let trx;
   try {
+    trx = await db.transaction();
     const o = await trx('supply_order').where({ order_id: req.params.id }).select('status').forUpdate().first();
     if (!o) { await trx.rollback(); return res.status(404).send('Не знайдено. <a href="/orders">Назад</a>'); }
     if (o.status === 'received') { await trx.rollback(); return res.status(400).send('Неможливо видалити оприбутковану накладну (залишки вже змінено). <a href="/orders">Назад</a>'); }
@@ -507,7 +513,7 @@ app.post('/orders/:id/delete', async (req, res, next) => {
     await trx.commit();
     res.redirect('/orders');
   } catch (err) {
-    await trx.rollback();
+    await rollbackQuietly(trx);
     next(err);
   }
 });
@@ -545,11 +551,13 @@ app.post('/movements', async (req, res, next) => {
       if (!err.status) return next(err);
       return res.status(err.status).json({ error: err.message });
     }
-    const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
-    const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
-    const error = err.code === '23514' ? 'Перевірте обмеження (різні комірки, наявність отримувача для transfer)' : err.status ? err.message : 'Не вдалося виконати операцію. Перевірте дані та спробуйте ще раз.';
-    if (!err.status) console.error(err);
-    res.status(err.status || 400).render('movement_form', { error, values: req.body, products, locations });
+    try {
+      const products = await db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code');
+      const locations = await db('warehouse_location').select('location_id', 'location_code').orderBy('location_code');
+      const error = err.code === '23514' ? 'Перевірте обмеження (різні комірки, наявність отримувача для transfer)' : err.status ? err.message : 'Не вдалося виконати операцію. Перевірте дані та спробуйте ще раз.';
+      if (!err.status) console.error(err);
+      res.status(err.status || 400).render('movement_form', { error, values: req.body, products, locations });
+    } catch (renderErr) { next(renderErr); }
   }
 });
 

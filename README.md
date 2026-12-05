@@ -82,6 +82,8 @@ npm run seed
 - `src/services/` — бізнес-логіка накладних і рухів, операції з комірками та деактивація товарів
 - `src/validators/` — валідація вхідних даних
 - `src/db.js` — підключення до PostgreSQL
+- `src/constants.js` — спільні константи (граничне значення INTEGER)
+- `src/errors.js` — допоміжна функція помилок з HTTP-статусом
 - `views/` — EJS-шаблони
 - `test/integration/` — інтеграційні тести БД
 - `test/unit/` — модульні тести

@@ -1,4 +1,4 @@
-const MAX_INTEGER = 2147483647;
+const { MAX_INTEGER } = require('../constants');
 
 function validateLocation(payload) {
   const errors = [];
@@ -27,7 +27,7 @@ function validateLocation(payload) {
   const validIntegerInput = typeof rawCapacity === 'number'
     || (typeof rawCapacity === 'string' && /^[+-]?\d+$/.test(rawCapacity));
   if (!validIntegerInput || !Number.isInteger(max_capacity) || max_capacity <= 0 || max_capacity > MAX_INTEGER) {
-    errors.push('Місткість має бути цілим числом від 1 до 2147483647.');
+    errors.push(`Місткість має бути цілим числом від 1 до ${MAX_INTEGER}.`);
   }
 
   if (errors.length) {
