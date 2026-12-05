@@ -31,6 +31,7 @@ erDiagram
         string location_code UK
         string zone
         string shelf_number
+        string cell_number
     }
     INVENTORY_STOCK {
         int product_id PK, FK
@@ -106,9 +107,10 @@ erDiagram
 | zone | VARCHAR(50) | NOT NULL | Зона |
 | shelf_number | VARCHAR(50) | NOT NULL | Стелаж |
 | max_capacity | INTEGER | NOT NULL, CHECK (>0) | Місткість |
+| cell_number | VARCHAR(50) | NOT NULL, DEFAULT '1' | Номер комірки на стелажі |
 
-Обмеження: `uk_zone_shelf UNIQUE (zone, shelf_number)`.  
-Індекси: PK `warehouse_location_pkey`, UNIQUE `warehouse_location_location_code_key`, UNIQUE `uk_zone_shelf`.  
+Обмеження: `uk_zone_shelf_cell UNIQUE (zone, shelf_number, cell_number)` — на стелажі може бути кілька комірок, але не дві за однією адресою.  
+Індекси: PK `warehouse_location_pkey`, UNIQUE `warehouse_location_location_code_key`, UNIQUE `uk_zone_shelf_cell`.  
 Зв'язки: один-до-багатьох з `supply_item`, `inventory_stock`, `inventory_movement`.
 
 ### Таблиця: `supply_order`
