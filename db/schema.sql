@@ -41,7 +41,8 @@ CREATE TABLE warehouse_location (
     zone          VARCHAR(50) NOT NULL,
     shelf_number  VARCHAR(50) NOT NULL,
     max_capacity  INTEGER     NOT NULL CHECK (max_capacity > 0),
-    CONSTRAINT uk_zone_shelf UNIQUE (zone, shelf_number)
+    cell_number   VARCHAR(50) NOT NULL DEFAULT '1',
+    CONSTRAINT uk_zone_shelf_cell UNIQUE (zone, shelf_number, cell_number)
 );
 
 CREATE TABLE supply_order (
