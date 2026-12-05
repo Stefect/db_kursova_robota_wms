@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <title>Накладна з позиціями - WMS</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <nav><a href="/">Головна</a> | <a href="/orders">Накладні</a></nav>
+  <h1>Накладна з позиціями</h1>
+  <% if (error) { %><p class="error"><%= error %></p><% } %>
+  <form method="post" action="/orders/new-with-items">
+    <label>Номер накладної * <input name="order_number" required maxlength="50" value="<%= values.order_number || '' %>"></label>
+    <label>Постачальник *
+      <select name="supplier_id" required>
+        <% suppliers.forEach(s => { %>
+          <option value="<%= s.supplier_id %>" <%= String(values.supplier_id) === String(s.supplier_id) ? 'selected' : '' %>><%= s.company_name %></option>
+        <% }) %>
+      </select>
+    </label>
+    <% rows.forEach((row, i) => { %>
+      <fieldset>
+        <legend>Позиція <%= i + 1 %></legend>
+        <label>Товар
+          <select name="product_id">
+            <option value="">не вибрано</option>
+            <% products.forEach(p => { %>
+              <option value="<%= p.product_id %>" <%= String(row.product_id) === String(p.product_id) ? 'selected' : '' %>><%= p.sku_code %> - <%= p.name %></option>
+            <% }) %>
+          </select>
+        </label>
+        <label>Комірка приймання
+          <select name="location_id">
+            <option value="">не вибрано</option>
+            <% locations.forEach(l => { %>
+              <option value="<%= l.location_id %>" <%= String(row.location_id) === String(l.location_id) ? 'selected' : '' %>><%= l.location_code %></option>
+            <% }) %>
+          </select>
+        </label>
+        <label>Кількість <input name="quantity" type="number" min="1" value="<%= row.quantity %>"></label>
+        <label>Ціна за одиницю <input name="unit_price" type="number" step="0.01" min="0" value="<%= row.unit_price %>"></label>
+        <label>Партія <input name="batch_number" maxlength="50" value="<%= row.batch_number %>"></label>
+        <label>Термін придатності <input name="expiry_date" type="date" value="<%= row.expiry_date %>"></label>
+      </fieldset>
+    <% }) %>
+    <p>Порожні рядки ігноруються. Частково заповнений рядок потребує товару, комірки, кількості, ціни та партії.</p>
+    <button type="submit">Створити (чернетка)</button>
+  </form>
+  <p><a href="/orders">Назад</a></p>
+</body>
+</html>

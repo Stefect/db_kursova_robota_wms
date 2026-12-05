@@ -18,7 +18,7 @@
   </nav>
   <h1><%= title %></h1>
   <% if (action) { %>
-    <p><a class="btn" href="<%= action.href %>"><%= action.label %></a></p>
+    <p><a class="btn" href="<%= action.href %>"><%= action.label %></a><% if (locals.extraAction) { %> <a class="btn" href="<%= extraAction.href %>"><%= extraAction.label %></a><% } %></p>
   <% } %>
   <form method="get" class="search-form" style="margin: 12px 0; display:flex; gap:8px; align-items:center;">
     <input type="text" name="q" value="<%= q || '' %>" placeholder="Пошук..." style="padding:8px; border:1px solid var(--border); border-radius:8px; flex:1; max-width:320px;">

@@ -104,6 +104,7 @@ const lists = {
   orders: {
     title: 'Накладні постачання',
     action: { href: '/orders/new', label: 'Нова накладна' },
+    extraAction: { href: '/orders/new-with-items', label: 'Накладна з позиціями' },
     viewBase: '/orders',
     viewKey: 'order_id',
     fetch: (q = '') => {
@@ -397,6 +398,67 @@ app.post('/orders', async (req, res, next) => {
       const suppliers = await db('supplier').select('supplier_id', 'company_name').whereNull('deleted_at').orderBy('company_name');
       res.status(400).render('order_form', { error: knownError || 'Не вдалося створити накладну.', values: req.body, suppliers });
     } catch (renderErr) { next(renderErr); }
+  }
+});
+
+const withItemsFields = ['product_id', 'location_id', 'quantity', 'unit_price', 'batch_number', 'expiry_date'];
+const withItemsRequiredFields = ['product_id', 'location_id', 'quantity', 'unit_price', 'batch_number'];
+const readWithItemsRows = (body) => {
+  const columns = withItemsFields.map((field) => [].concat(body[field] ?? []));
+  const count = Math.max(3, ...columns.map((column) => column.length));
+  return Array.from({ length: count }, (_, i) => Object.fromEntries(withItemsFields.map((field, j) => [field, columns[j][i] ?? ''])));
+};
+const isBlankWithItemsRow = (row) => withItemsFields.every((field) => !row[field].trim());
+const loadWithItemsOptions = async () => {
+  const [suppliers, products, locations] = await Promise.all([
+    db('supplier').select('supplier_id', 'company_name').whereNull('deleted_at').orderBy('company_name'),
+    db('product').select('product_id', 'sku_code', 'name').whereNull('deleted_at').orderBy('sku_code'),
+    db('warehouse_location').select('location_id', 'location_code').orderBy('location_code'),
+  ]);
+  return { suppliers, products, locations };
+};
+const renderWithItemsForm = async (res, status, error, body, rows) => {
+  res.status(status).render('order_with_items_form', {
+    error,
+    values: { order_number: body.order_number || '', supplier_id: body.supplier_id || '' },
+    rows,
+    ...(await loadWithItemsOptions()),
+  });
+};
+
+app.get('/orders/new-with-items', async (req, res, next) => {
+  try {
+    await renderWithItemsForm(res, 200, null, {}, readWithItemsRows({}));
+  } catch (err) { next(err); }
+});
+
+app.post('/orders/new-with-items', async (req, res, next) => {
+  const body = req.body || {};
+  const rows = readWithItemsRows(body);
+  const filled = rows.map((row, index) => ({ row, number: index + 1 })).filter(({ row }) => !isBlankWithItemsRow(row));
+  try {
+    const incomplete = filled.find(({ row }) => withItemsRequiredFields.some((field) => !row[field].trim()));
+    if (incomplete) {
+      return await renderWithItemsForm(res, 400, `Позиція ${incomplete.number}: заповніть товар, комірку, кількість, ціну та партію або залиште рядок порожнім.`, body, rows);
+    }
+    const order = await orderService.createOrderWithItems({
+      order_number: body.order_number,
+      supplier_id: body.supplier_id,
+      items: filled.map(({ row }) => ({
+        product_id: row.product_id,
+        location_id: row.location_id,
+        quantity: row.quantity,
+        unit_price: row.unit_price,
+        batch_number: row.batch_number,
+        expiry_date: row.expiry_date,
+      })),
+    });
+    res.redirect('/orders/' + order.order_id);
+  } catch (err) {
+    if (!err.status) return next(err);
+    const numbers = filled.map(({ number }) => number);
+    const error = err.message.replace(/Позиція (\d+):/g, (_, n) => `Позиція ${numbers[n - 1]}:`);
+    try { await renderWithItemsForm(res, err.status, error, body, rows); } catch (renderErr) { next(renderErr); }
   }
 });
 
