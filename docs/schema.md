@@ -108,7 +108,7 @@ erDiagram
 | max_capacity | INTEGER | NOT NULL, CHECK (>0) | Місткість |
 
 Обмеження: `uk_zone_shelf UNIQUE (zone, shelf_number)`.  
-Індекси: PK, UNIQUE `location_code`, UNIQUE `uk_zone_shelf`, `idx_inventory_movement_from`, `idx_inventory_movement_to`.  
+Індекси: PK `warehouse_location_pkey`, UNIQUE `warehouse_location_location_code_key`, UNIQUE `uk_zone_shelf`.  
 Зв'язки: один-до-багатьох з `supply_item`, `inventory_stock`, `inventory_movement`.
 
 ### Таблиця: `supply_order`
@@ -123,7 +123,7 @@ erDiagram
 | total_cost | NUMERIC(10,2) | NOT NULL, DEFAULT 0, CHECK (>=0) | Сума (денормалізований кеш) |
 | status | order_status (ENUM) | NOT NULL, DEFAULT 'draft' | Статус |
 
-Індекси: PK, `idx_supply_order_supplier`.  
+Індекси: PK `supply_order_pkey`, UNIQUE `supply_order_order_number_key`, `idx_supply_order_supplier`.  
 Зв'язки: багато-до-одного з `supplier`; один-до-багатьох з `supply_item`.
 
 ### Таблиця: `supply_item`
@@ -140,7 +140,8 @@ erDiagram
 | expiry_date | DATE | NULL | Термін придатності |
 
 PK: складений `(order_id, product_id)`.  
-Індекси: `idx_supply_item_product`, `idx_supply_item_location`.
+Індекси: PK `supply_item_pkey`, `idx_supply_item_product`, `idx_supply_item_location`.  
+Зв'язки: багато-до-одного з `supply_order`, `product` і `warehouse_location`; разом із `supply_order` реалізує зв'язок M:N між накладними та товарами.
 
 ### Таблиця: `inventory_stock`
 Призначення: поточні залишки по комірках.
@@ -152,7 +153,8 @@ PK: складений `(order_id, product_id)`.
 | quantity | INTEGER | NOT NULL, CHECK (>=0) | Кількість |
 
 PK: складений `(product_id, location_id)`.  
-Індекси: `idx_inventory_stock_location`.
+Індекси: PK `inventory_stock_pkey`, `idx_inventory_stock_location`.  
+Зв'язки: багато-до-одного з `product` і `warehouse_location`; разом реалізує зв'язок M:N між товарами та комірками.
 
 ### Таблиця: `inventory_movement`
 Призначення: журнал переміщень і списань.
@@ -170,20 +172,21 @@ PK: складений `(product_id, location_id)`.
 | created_by | VARCHAR(100) | NOT NULL | Автор |
 
 Обмеження: `chk_different_locations`, `chk_movement_target`.  
-Індекси: `idx_inventory_movement_product_date`, `idx_inventory_movement_from`, `idx_inventory_movement_to`.
+Індекси: PK `inventory_movement_pkey`, `idx_inventory_movement_product_date`, `idx_inventory_movement_from`, `idx_inventory_movement_to`.  
+Зв'язки: багато-до-одного з `product`; двічі з `warehouse_location` (через `from_location_id` і `to_location_id`).
 
 ### Матеріалізоване представлення: `mv_product_stock_summary`
-Призначення: денормалізоване зведення для всіх товарів, включно з товарами без залишку (`total_qty = 0`, `locations_cnt = 0`); у суму та кількість комірок входять лише додатні залишки.
+Призначення: денормалізоване зведення для всіх товарів, включно з товарами без залишку (`total_qty = 0`, `locations_cnt = 0`); у суму та кількість комірок входять лише додатні залишки. Деактивовані товари в представленні присутні; звіт `/reports` відфільтровує їх при читанні.
 
 Стовпці: `product_id`, `sku_code`, `name`, `total_qty`, `locations_cnt`.  
 Індекси: `idx_mv_product_stock_summary_pk` (UNIQUE), `idx_mv_product_stock_summary_qty`.  
-Оновлюється застосунком (`REFRESH ... CONCURRENTLY`) після оприбуткування та переміщення/списання.
+Оновлюється застосунком (`REFRESH ... CONCURRENTLY`) після оприбуткування та переміщення/списання; помилки оновлення ігноруються.
 
 ## Рішення щодо дизайну
 
 - **Нормалізація:** схема приведена до 3НФ. Виняток — `total_cost` у `supply_order` зберігається як денормалізований кеш суми позицій для швидкого читання; перераховується застосунком при додаванні/видаленні позицій. `inventory_stock` — матеріалізований оперативний стан залишків (інакше кожен запит залишків вимагав би агрегації всієї історії рухів).
 - **Ключі:** сутності з власним ідентифікатором використовують `INTEGER GENERATED ALWAYS AS IDENTITY`. Таблиці сполучення `supply_item` та `inventory_stock` мають складений PK з двох FK.
 - **Тригери:** свідомо не використовуються — цілісність стану (залишки, статуси, сума) забезпечується застосунком у транзакціях.
-- **Індексування:** додано індекси на FK і поля, що часто використовуються у фільтрах/JOIN/сортуванні (supplier_id, product_id, location_id, movement_date). PK/UNIQUE створюють власні індекси автоматично.
-- **Оптимістичне блокування:** колонка `version` у `supplier` для сценарію оновлення .
-- **Видалення:** жорстке видалення (hard delete) для товарів, комірок і накладних з обробкою FK-помилок; м'яке видалення (soft delete) для постачальників і товарів через колонку `deleted_at` (деактивація без втрати історії). Обидва підходи реалізовані.
+- **Індексування:** додано індекси на FK і поля, що часто використовуються у фільтрах/JOIN/сортуванні (supplier_id, product_id, location_id, movement_date, deleted_at). PK/UNIQUE створюють власні індекси автоматично.
+- **Оптимістичне блокування:** колонка `version` у `supplier` для сценарію оновлення постачальника; при застарілій версії повертається HTTP 409.
+- **Видалення:** жорстке видалення (hard delete) для комірок і накладних (оприбуткована накладна не видаляється) та маршрути жорсткого видалення для товарів і постачальників з обробкою FK-помилок; м'яке видалення (soft delete) для товарів і постачальників через колонку `deleted_at` (деактивація без втрати історії). Обидва підходи реалізовані.

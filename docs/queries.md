@@ -1,5 +1,9 @@
 # Документація складних аналітичних запитів (OLAP)
 
+Запити 1–9 — аналітичні (OLAP), запити 10–13 — прості SELECT для списків. SQL запитів 10–13 наведено у вигляді,
+який формує Knex (`toString()`), з переносами рядків для читабельності. Приклади виводу отримано виконанням
+на демо-даних із `db/schema.sql`; значення `supply_date` і `movement_date` залежать від часу завантаження даних.
+
 ## Запит 1: Залишки по товарах
 
 Бізнес-питання: Скільки одиниць кожного товару є на складі (з урахуванням усіх комірок)?
@@ -12,7 +16,7 @@ FROM product p
 LEFT JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
 WHERE p.deleted_at IS NULL
 GROUP BY p.product_id, p.sku_code, p.name
-ORDER BY total_qty DESC;
+ORDER BY total_qty DESC, p.sku_code;
 ```
 
 Пояснення:
@@ -49,7 +53,7 @@ ORDER BY total_qty;
 
 Пояснення:
 - HAVING фільтрує групи за умовою порівняння суми залишків з мінімумом.
-- Використовується у звіті "Товари нижче мінімуму".
+- Використовується у звіті `/reports` (розділ "Товари нижче мінімального залишку").
 - Деактивовані товари виключено до групування (WHERE p.deleted_at IS NULL).
 
 Приклад виводу:
@@ -104,7 +108,7 @@ FROM product p
 LEFT JOIN inventory_stock st ON st.product_id = p.product_id AND st.quantity > 0
 WHERE p.deleted_at IS NULL
 GROUP BY p.product_id, p.sku_code, p.name
-ORDER BY share_pct DESC NULLS LAST;
+ORDER BY share_pct DESC NULLS LAST, p.sku_code;
 ```
 
 Пояснення:
@@ -302,17 +306,31 @@ ORDER BY rnk, company_name;
 
 SQL-запит:
 ```sql
-SELECT p.sku_code, p.name, l.location_code, st.quantity
-FROM inventory_stock st
-JOIN product p ON p.product_id = st.product_id
-JOIN warehouse_location l ON l.location_id = st.location_id
-WHERE st.quantity > 0
-ORDER BY p.sku_code, l.location_code;
+SELECT "p"."sku_code", "p"."name", "l"."location_code", "st"."quantity"
+FROM "inventory_stock" AS "st"
+INNER JOIN "product" AS "p" ON "p"."product_id" = "st"."product_id"
+INNER JOIN "warehouse_location" AS "l" ON "l"."location_id" = "st"."location_id"
+WHERE "st"."quantity" > 0
+ORDER BY "p"."sku_code" ASC;
 ```
 
 Пояснення:
-- Список не показує рядки з нульовою кількістю.
-- У вебзастосунку доступний пошук за артикулом, назвою товару або кодом комірки та посторінковий перегляд.
+- Список не показує рядки з нульовою кількістю (`WHERE st.quantity > 0`).
+- Сортування лише за артикулом; порядок комірок усередині одного товару не визначено.
+- У вебзастосунку (`/stock`) доступний пошук за артикулом, назвою товару або кодом комірки та посторінковий перегляд (по 12 рядків).
+
+Приклад виводу:
+| sku_code | name | location_code | quantity |
+|---|---|---|---|
+| SKU-PATCH-1M | Патчкорд UTP 1м | LOC-C-1 | 45 |
+| SKU-PATCH-1M | Патчкорд UTP 1м | LOC-B-1 | 450 |
+| SKU-RJ45-100 | Конектори RJ-45 | LOC-A-1 | 10 |
+| SKU-RJ45-100 | Конектори RJ-45 | LOC-A-2 | 90 |
+| SKU-ROUTER-AC | Маршрутизатор Wi-Fi AC1200 | LOC-D-1 | 10 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | LOC-D-1 | 15 |
+| SKU-SWITCH-8P | Комутатор 8 портів Gigabit | LOC-A-2 | 5 |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e | LOC-A-1 | 10 |
+| SKU-UTP-5E | Кабель вита пара UTP Cat5e | LOC-B-1 | 20 |
 
 ---
 
@@ -322,19 +340,82 @@ ORDER BY p.sku_code, l.location_code;
 
 SQL-запит:
 ```sql
-SELECT m.movement_id, m.movement_type, p.sku_code,
-       fl.location_code AS from_loc, tl.location_code AS to_loc,
-       m.quantity, m.reason, m.movement_date, m.created_by
-FROM inventory_movement m
-JOIN product p ON p.product_id = m.product_id
-JOIN warehouse_location fl ON fl.location_id = m.from_location_id
-LEFT JOIN warehouse_location tl ON tl.location_id = m.to_location_id
-WHERE m.movement_type = 'transfer' -- необов'язковий фільтр: 'transfer' або 'write_off'
-ORDER BY m.movement_date DESC, m.movement_id DESC;
+SELECT "m"."movement_id", "m"."movement_type", "p"."sku_code", "fl"."location_code" AS "from_loc", "tl"."location_code" AS "to_loc", "m"."quantity", "m"."reason", "m"."movement_date", "m"."created_by"
+FROM "inventory_movement" AS "m"
+INNER JOIN "product" AS "p" ON "p"."product_id" = "m"."product_id"
+INNER JOIN "warehouse_location" AS "fl" ON "fl"."location_id" = "m"."from_location_id"
+LEFT JOIN "warehouse_location" AS "tl" ON "tl"."location_id" = "m"."to_location_id"
+ORDER BY "m"."movement_date" DESC, "m"."movement_id" DESC;
 ```
 
 Пояснення:
-- Фільтр типу необов'язковий: без нього показуються обидва типи — `transfer` і `write_off`.
-- Для списання `to_location_id` відсутній, тому цільова комірка приєднана через `LEFT JOIN`.
-- Новіші рухи показуються першими; `movement_id DESC` задає стабільний порядок для однакової дати.
+- Без фільтра показуються обидва типи — `transfer` і `write_off`. З фільтром (`/movements?type=transfer` або `?type=write_off`) Knex додає умову `WHERE "m"."movement_type" = 'transfer'` (або `'write_off'`).
+- Для списання `to_location_id` відсутній, тому цільова комірка приєднана через `LEFT JOIN` (у прикладі `to_loc` = NULL).
+- Новіші рухи показуються першими; `movement_id DESC` задає стабільний порядок для однакової дати. У демо-даних усі рухи мають однакову `movement_date`, бо вставлені одним оператором.
 - У вебзастосунку журнал також підтримує пошук за артикулом, автором або причиною та посторінковий перегляд.
+
+Приклад виводу:
+| movement_id | movement_type | sku_code | from_loc | to_loc | quantity | reason | movement_date | created_by |
+|---|---|---|---|---|---|---|---|---|
+| 5 | transfer | SKU-SWITCH-8P | LOC-D-1 | LOC-A-2 | 5 | Перенесення на LOC-A-2 | 2026-12-05 11:54:13.002938 | Петренко А. |
+| 4 | transfer | SKU-RJ45-100 | LOC-A-2 | LOC-A-1 | 10 | Перенесення на LOC-A-1 | 2026-12-05 11:54:13.002938 | Іваненко О. |
+| 3 | write_off | SKU-PATCH-1M | LOC-C-1 | NULL | 5 | Пошкодження упаковки | 2026-12-05 11:54:13.002938 | Іваненко О. |
+| 2 | transfer | SKU-PATCH-1M | LOC-B-1 | LOC-C-1 | 50 | Перенесення на LOC-C-1 | 2026-12-05 11:54:13.002938 | Петренко А. |
+| 1 | transfer | SKU-UTP-5E | LOC-A-1 | LOC-B-1 | 20 | Поповнення комірки LOC-B-1 | 2026-12-05 11:54:13.002938 | Петренко А. |
+
+---
+
+## Запит 12: Список накладних з постачальниками
+
+Бізнес-питання: Які накладні створено, для якого постачальника і в якому статусі вони зараз?
+
+SQL-запит:
+```sql
+SELECT "o"."order_id", "o"."order_number", "s"."company_name" AS "supplier", "o"."supply_date", "o"."total_cost", "o"."status"
+FROM "supply_order" AS "o"
+INNER JOIN "supplier" AS "s" ON "s"."supplier_id" = "o"."supplier_id"
+ORDER BY "o"."order_id" ASC;
+```
+
+Пояснення:
+- JOIN з `supplier` дає назву постачальника для кожної накладної.
+- Сортування за `order_id` відповідає порядку створення.
+- Деактивовані постачальники не відфільтровуються: накладні є історичними даними.
+- У вебзастосунку (`/orders`) доступний пошук за номером накладної або назвою постачальника та посторінковий перегляд (по 12 рядків).
+
+Приклад виводу:
+| order_id | order_number | supplier | supply_date | total_cost | status |
+|---|---|---|---|---|---|
+| 1 | ORD-2026-01 | ТОВ ЕлектроПостач | 2026-12-05 11:54:13.002938 | 105000.00 | received |
+| 2 | ORD-2026-02 | ТОВ КабельТрейд | 2026-12-05 11:54:13.002938 | 42000.00 | received |
+| 3 | ORD-2026-03 | ПрАТ ТехноСвіт | 2026-12-05 11:54:13.002938 | 18500.00 | received |
+| 4 | ORD-2026-04 | ПП Логістік Плюс | 2026-12-05 11:54:13.002938 | 12000.00 | draft |
+| 5 | ORD-2026-05 | ТОВ Мережні Рішення | 2026-12-05 11:54:13.002938 | 34000.00 | cancelled |
+
+---
+
+## Запит 13: Список активних постачальників
+
+Бізнес-питання: Які постачальники зараз активні і як із ними зв'язатися?
+
+SQL-запит:
+```sql
+SELECT "supplier_id", "company_name", "contact_person", "phone", "email"
+FROM "supplier"
+WHERE "deleted_at" IS NULL
+ORDER BY "company_name" ASC;
+```
+
+Пояснення:
+- `WHERE deleted_at IS NULL` показує лише чинних постачальників (каталог для вибору в накладних). Деактивовані сюди не потрапляють, на відміну від запиту 12.
+- Сортування за назвою компанії; порядок рядків залежить від collation бази даних.
+- У вебзастосунку (`/suppliers`) доступний пошук за назвою компанії або email та посторінковий перегляд (по 12 рядків).
+
+Приклад виводу:
+| supplier_id | company_name | contact_person | phone | email |
+|---|---|---|---|---|
+| 2 | ПП Логістік Плюс | Марія Бондаренко | +380502223344 | sales@logplus.com |
+| 4 | ПрАТ ТехноСвіт | Ірина Ткаченко | +380634445566 | support@technosvit.ua |
+| 1 | ТОВ ЕлектроПостач | Олексій Коваленко | +380441112233 | info@electro.ua |
+| 3 | ТОВ КабельТрейд | Дмитро Мельник | +380673334455 | contact@cabletrade.ua |
+| 5 | ТОВ Мережні Рішення | Василь Шевченко | +380445556677 | net@solutions.ua |

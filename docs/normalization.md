@@ -4,13 +4,13 @@
 
 Припустимо, що всі дані зберігалися в одній таблиці `supply_full`:
 
-| order_number | supplier_name | supplier_email | product_sku | product_name | location_code | zone | qty | unit_price | batch_number |
-|---|---|---|---|---|---|---|---|---|---|
+| order_number | supply_date | status | supplier_name | supplier_email | supplier_phone | supplier_address | product_sku | product_name | unit | min_stock_level | location_code | zone | shelf_number | max_capacity | qty | unit_price | batch_number | expiry_date |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 
 ## 2. Функціональні залежності
 
-- `order_number -> supplier_name, supplier_email, supply_date, status`
-- `supplier_email -> supplier_name, phone, address`
+- `order_number -> supply_date, status, supplier_name, supplier_email`
+- `supplier_email -> supplier_name, supplier_phone, supplier_address`
 - `product_sku -> product_name, unit, min_stock_level`
 - `location_code -> zone, shelf_number, max_capacity`
 - `(order_number, product_sku) -> location_code, qty, unit_price, batch_number, expiry_date`
@@ -37,3 +37,4 @@
 
 - `supply_order.total_cost` — денормалізований кеш суми позицій для швидкого читання (перераховується застосунком).
 - `inventory_stock` — матеріалізований оперативний стан залишків.
+- `mv_product_stock_summary` — матеріалізоване представлення зведення залишків для звітів; оновлюється застосунком після оприбуткування та переміщення/списання.
