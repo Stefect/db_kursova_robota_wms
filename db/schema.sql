@@ -114,12 +114,12 @@ INSERT INTO product (sku_code, name, description, unit, min_stock_level) VALUES
 ('SKU-ROUTER-AC', 'Маршрутизатор Wi-Fi AC1200',   'Двохдіапазонний роутер', 'piece', 5),
 ('SKU-SWITCH-8P', 'Комутатор 8 портів Gigabit',   'Некерований комутатор', 'piece', 8);
 
-INSERT INTO warehouse_location (location_code, zone, shelf_number, max_capacity) VALUES
-('LOC-A-1', 'Зона А', 'Стелаж 1', 500),
-('LOC-A-2', 'Зона А', 'Стелаж 2', 500),
-('LOC-B-1', 'Зона Б', 'Стелаж 1', 2000),
-('LOC-C-1', 'Зона В', 'Стелаж 1', 300),
-('LOC-D-1', 'Зона Г', 'Стелаж 1', 100);
+INSERT INTO warehouse_location (location_code, zone, shelf_number, cell_number, max_capacity) VALUES
+('LOC-A-1', 'Зона А', 'Стелаж 1', '1', 500),
+('LOC-A-2', 'Зона А', 'Стелаж 1', '2', 500),
+('LOC-B-1', 'Зона Б', 'Стелаж 1', '1', 2000),
+('LOC-C-1', 'Зона В', 'Стелаж 1', '1', 300),
+('LOC-D-1', 'Зона Г', 'Стелаж 1', '1', 100);
 
 INSERT INTO supply_order (order_number, supplier_id, total_cost, status) VALUES
 ('ORD-2026-01', 1, 105000.00, 'received'),
